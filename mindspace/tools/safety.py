@@ -61,6 +61,14 @@ RISKY_KEYS = {
 # In these apps a plain Return sends whatever is typed.
 MESSAGING_APPS = {"messages", "mail", "slack", "whatsapp", "discord", "telegram", "signal", "microsoft teams",
                   "teams", "microsoft outlook", "outlook", "spark", "messenger", "skype", "zoom", "facetime", "wechat", "line"}
+# In these apps a Return runs whatever is typed as a command, which is the shell skill by the back door.
+TERMINAL_APPS = {"terminal", "iterm", "iterm2", "warp", "ghostty", "kitty", "alacritty", "wezterm", "hyper", "tabby"}
+
+
+def return_risk(app_name: str) -> str | None:
+    """What pressing Return in this app does, if it's risky: "send" (messaging) or "shell" (terminals)."""
+    name = app_name.lower().removesuffix(".app")
+    return "send" if name in MESSAGING_APPS else "shell" if name in TERMINAL_APPS else None
 
 _SHELL_BLOCK = [r"\bsudo\b", r"\bsu\s", r"\brm\s+(-\w*\s+)*-\w*[rR]\w*\s+(/|~|\$HOME)\s*$", r"\brm\s+-\w*[rR]\w*f|\brm\s+-\w*f\w*[rR]",
                 r"\bdiskutil\s+(erase|zero|partition|reformat|secureErase)", r"\bmkfs", r"\bdd\s+.*\bof=", r":\(\)\s*\{",

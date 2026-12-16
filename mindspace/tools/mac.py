@@ -19,7 +19,7 @@ from ApplicationServices import AXUIElementCopyAttributeValue, AXUIElementCreate
 
 from . import mac_ax, mac_input, mac_screen
 from .registry import Ctx, Result, tool
-from .safety import MESSAGING_APPS, RISKY_KEYS, Blocked, check_path, classify_label
+from .safety import RISKY_KEYS, Blocked, check_path, classify_label, return_risk
 
 _snaps: dict[str, mac_ax.Snapshot] = {}   # each AI's latest look, so element numbers mean something
 
@@ -46,6 +46,30 @@ def _app_of(ctx: Ctx):
     from AppKit import NSRunningApplication
     app = NSRunningApplication.runningApplicationWithProcessIdentifier_(snap.pid) if snap else None
     return app or mac_ax.frontmost()
+
+
+async def _bring_front(app) -> None:
+    """Keystrokes go to whichever app is in front. Make sure that's the app this AI is working in,
+    so a click elsewhere (by you, or a notification) can't send its typing into the wrong window."""
+    if app is None or await asyncio.to_thread(mac_ax.is_front, app):
+        return
+    await asyncio.to_thread(mac_ax.activate, app)
+    for _ in range(20):
+        await asyncio.sleep(0.05)
+        if await asyncio.to_thread(mac_ax.is_front, app):
+            await asyncio.sleep(0.1)   # let it finish taking keyboard focus
+            return
+    front = mac_ax.frontmost()
+    raise ValueError(f"{app.localizedName()} wouldn't come to the front "
+                     f"({front.localizedName() if front else 'another app'} is in front), so nothing was typed. Look again.")
+
+
+async def _check_return(ctx: Ctx, app_name: str, text: str = "") -> None:
+    risk = return_risk(app_name)
+    if risk == "send":
+        await ctx.approve("send", f"Press Return in {app_name} (this sends)", detail=text[:500], source=app_name)
+    elif risk == "shell":
+        await ctx.approve("shell", f"Run a command in {app_name}", detail=text[:500] or "(whatever is typed there)", source=app_name)
 
 
 def _need_ax() -> None:
@@ -86,9 +110,9 @@ async def open_app(args: dict, ctx: Ctx) -> Result:
     for _ in range(40):   # wait until it's in front with a window (up to ~4 s)
         app = mac_ax.app_by_name(name)
         if app is not None:
-            app.activateWithOptions_(0)
-            front = mac_ax.frontmost()
-            if front.processIdentifier() == app.processIdentifier():
+            if not mac_ax.is_front(app):
+                mac_ax.activate(app)
+            if mac_ax.is_front(app):
                 snap = await _look(ctx, app)
                 if snap.window_title != "(no window open)" or _ >= 25:
                     return _after(snap, f"Opened {app.localizedName()}.")
@@ -140,9 +164,11 @@ def _focused_is_secure() -> bool:
     return sub == "AXSecureTextField"
 
 
-@tool("type", "mac", "Type text. Into an element from your latest look (by number), or wherever the cursor is. "
-      "Set submit to press Return afterwards.",
+@tool("type", "mac", "Type text, into an element from your latest look (by number) or wherever the cursor is. "
+      "If the element already has text, the new text goes in at the cursor; set replace to overwrite it instead. "
+      "Use \\n for new lines (a look shows line breaks as ⏎). Set submit to press Return afterwards.",
       {"text": {"type": "string"}, "element": {"type": "integer"},
+       "replace": {"type": "boolean", "description": "Replace the element's current text instead of adding to it"},
        "submit": {"type": "boolean", "description": "Press Return after typing"}}, ["text"], gui=True)
 async def type_(args: dict, ctx: Ctx) -> Result:
     _need_ax()
@@ -154,9 +180,14 @@ async def type_(args: dict, ctx: Ctx) -> Result:
         el = _element(ctx, int(args["element"]))
         if el.secure:
             raise Blocked("That's a password field. The AIs never type passwords: ask the user to do it.")
-        set_ok = el.role in ("AXTextField", "AXTextArea", "AXComboBox") and "\n" not in text and \
+        # Filling the value directly is fastest, but it replaces everything, so only when that's wanted.
+        fillable = el.role in ("AXTextArea",) or (el.role in ("AXTextField", "AXComboBox") and "\n" not in text)
+        set_ok = fillable and (args.get("replace") or not el.value) and \
             await asyncio.to_thread(mac_ax.set_value, el.ref, text)
         if not set_ok:
+            if "\n" in text or "\r" in text:
+                await _check_return(ctx, app_name, text)
+            await _bring_front(app)
             await asyncio.to_thread(mac_ax.focus, el.ref)
             await asyncio.sleep(0.05)
             if _focused_is_secure():
@@ -166,13 +197,16 @@ async def type_(args: dict, ctx: Ctx) -> Result:
             how = "Filled in"
         where = f' into {el.kind} "{el.label}"'
     else:
+        if "\n" in text or "\r" in text:
+            await _check_return(ctx, app_name, text)
+        await _bring_front(app)
         if _focused_is_secure():
             raise Blocked("The cursor is in a password field. The AIs never type passwords: ask the user to do it.")
         await asyncio.to_thread(mac_input.type_text, text)
         where = ""
     if args.get("submit"):
-        if app_name.lower() in MESSAGING_APPS:
-            await ctx.approve("send", f"Press Return in {app_name} (this sends)", detail=text[:500], source=app_name)
+        await _check_return(ctx, app_name, text)
+        await _bring_front(app)
         await asyncio.to_thread(mac_input.key, "return")
     snap = await _look(ctx, app, 0.25)
     return _after(snap, f"{how} {len(text)} characters{where}{' and pressed Return' if args.get('submit') else ''}.")
@@ -182,12 +216,13 @@ async def type_(args: dict, ctx: Ctx) -> Result:
       {"combo": {"type": "string"}}, ["combo"], gui=True)
 async def keys(args: dict, ctx: Ctx) -> Result:
     combo = mac_input.normalize_combo(args["combo"])
-    app = mac_ax.frontmost()
+    app = _app_of(ctx)
     app_name = app.localizedName() or ""
     if combo in RISKY_KEYS:
         await ctx.approve(RISKY_KEYS[combo], f"Press {combo} in {app_name}", source=app_name)
-    elif combo in ("return", "enter") and app_name.lower() in MESSAGING_APPS:
-        await ctx.approve("send", f"Press Return in {app_name} (this sends)", source=app_name)
+    elif combo in ("return", "enter"):
+        await _check_return(ctx, app_name)
+    await _bring_front(app)
     await asyncio.to_thread(mac_input.key, combo)
     snap = await _look(ctx, None, 0.3)
     return _after(snap, f"Pressed {combo}.")
@@ -208,7 +243,7 @@ async def menu(args: dict, ctx: Ctx) -> Result:
         items = await asyncio.to_thread(mac_ax.menu_titles, app, parts[0])
         return Result(f"No menu item {' > '.join(parts)!r}. {parts[0]} has: {', '.join(items) or '(menu not found)'}", ok=False)
     await _check_click(ctx, parts[-1], app.localizedName() or "")
-    app.activateWithOptions_(0)
+    mac_ax.activate(app)
     if not await asyncio.to_thread(mac_ax.press, item):
         return Result("That menu item couldn't be chosen (it may be disabled right now).", ok=False)
     return _after(await _look(ctx, app, 0.35), f"Chose {' > '.join(parts)}.")
@@ -255,6 +290,7 @@ async def open_url(args: dict, ctx: Ctx) -> Result:
         else:
             await ctx.approve("open", f"Open the link {url[:200]}", detail="Links that aren't web pages can make apps do things.")
     await _run("open", url)
+    _snaps.pop(ctx.agent, None)
     return Result(f"Opened {url} in the default browser.")
 
 
@@ -271,6 +307,7 @@ async def open_file(args: dict, ctx: Ctx) -> Result:
     if p.suffix.lower() in _EXEC_EXT or (p.is_file() and os.access(p, os.X_OK)):
         await ctx.approve("open", f"Open {p.name}", detail=f"{p} is an app, installer or script: opening it runs it.")
     await _run("open", str(p))
+    _snaps.pop(ctx.agent, None)
     return Result(f"Opened {p}.")
 
 

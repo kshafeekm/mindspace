@@ -27,3 +27,9 @@ def test_menus_by_path():
     assert "New Finder Window" in mac_ax.menu_titles(finder, "File")
     assert mac_ax.menu_item(finder, ["File", "New Finder Window"]) is not None
     assert mac_ax.menu_item(finder, ["File", "No Such Item"]) is None
+
+
+def test_line_breaks_stay_visible_in_text_areas():
+    from mindspace.tools.mac_ax import _clip
+    assert _clip("Cool air\nLED light\nNo fan\n", 300, lines=True) == "Cool air ⏎ LED light ⏎ No fan"
+    assert _clip("a  b\nc") == "a b c"

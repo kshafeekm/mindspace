@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import Quartz
 from AppKit import NSRunningApplication, NSWorkspace
 from ApplicationServices import (
     AXIsProcessTrusted,
@@ -81,8 +82,13 @@ def _attr(el, name: str):
     return None if err else _val(v)
 
 
-def _clip(s, n: int = 70) -> str:
-    s = " ".join(str(s).split())
+def _clip(s, n: int = 70, lines: bool = False) -> str:
+    """One tidy line. With lines=True, line breaks stay visible as ⏎, so an AI can tell
+    "three lines" from "one line with spaces" (it can't otherwise, and keeps retyping)."""
+    if lines:
+        s = " ⏎ ".join(" ".join(part.split()) for part in str(s).rstrip("\n").split("\n"))
+    else:
+        s = " ".join(str(s).split())
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
@@ -119,7 +125,30 @@ def app_by_name(name: str) -> NSRunningApplication | None:
 
 
 def frontmost() -> NSRunningApplication:
+    """The app in front right now. NSWorkspace's frontmostApplication only updates in a process that runs a
+    Cocoa event loop, and this server doesn't, so it goes stale. The on-screen window order is always live:
+    the owner of the top normal window is the front app."""
+    wins = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []
+    for w in wins:
+        if w.get("kCGWindowLayer") != 0 or w.get("kCGWindowAlpha", 1) <= 0:
+            continue
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(w.get("kCGWindowOwnerPID", 0)))
+        if app is not None and app.activationPolicy() == 0:
+            return app
     return NSWorkspace.sharedWorkspace().frontmostApplication()
+
+
+def is_front(app: NSRunningApplication) -> bool:
+    """Asks the app itself (live), so it's right even when the app has no window open."""
+    return bool(_attr(AXUIElementCreateApplication(app.processIdentifier()), "AXFrontmost"))
+
+
+def activate(app: NSRunningApplication) -> None:
+    """Bring an app to the front. Since macOS 14 a background process's activate requests are usually
+    ignored; setting AXFrontmost through accessibility works."""
+    if AXUIElementSetAttributeValue(AXUIElementCreateApplication(app.processIdentifier()), "AXFrontmost", True) != 0:
+        app.activateWithOptions_(0)
 
 
 def running_apps() -> list[str]:
@@ -191,7 +220,7 @@ def observe(app: NSRunningApplication | None = None) -> Snapshot:
             label = _clip(a.get("AXTitle") or a.get("AXDescription") or a.get("AXPlaceholderValue") or a.get("AXHelp") or "")
             value = a.get("AXValue")
             secure = sub == "AXSecureTextField"
-            value = "" if secure or value is None or isinstance(value, (list, tuple, dict)) else _clip(value, 160 if role == "AXTextArea" else 70)
+            value = "" if secure or value is None or isinstance(value, (list, tuple, dict)) else _clip(value, 300, lines=True) if role == "AXTextArea" else _clip(value, 70)
             if role == "AXStaticText":
                 label, value = _clip(value or label, 120), ""
             if role in ("AXRow", "AXCell", "AXOutlineRow") and not label:
@@ -262,7 +291,7 @@ def focus(el) -> bool:
 
 
 def raise_window(app: NSRunningApplication) -> None:
-    app.activateWithOptions_(0)
+    activate(app)
 
 
 def menu_item(app: NSRunningApplication, path: list[str]):

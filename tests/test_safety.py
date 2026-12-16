@@ -94,3 +94,10 @@ def test_risky_keys_cover_common_sends():
     assert normalize_combo("Shift+Cmd+D") in safety.RISKY_KEYS
     assert normalize_combo("command+delete") in safety.RISKY_KEYS
     assert normalize_combo("cmd+n") not in safety.RISKY_KEYS
+
+
+def test_return_in_terminals_and_messaging_apps_needs_approval():
+    from mindspace.tools.safety import return_risk
+    assert return_risk("Terminal") == "shell" and return_risk("iTerm2") == "shell" and return_risk("Ghostty") == "shell"
+    assert return_risk("Messages") == "send" and return_risk("Slack") == "send"
+    assert return_risk("TextEdit") is None and return_risk("Notes") is None
