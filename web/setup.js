@@ -302,6 +302,11 @@ const Setup = {
         h("select", { onchange: (e) => { v.stt.provider = e.target.value; } },
           Object.entries(this.s.providers).map(([id, p]) => h("option", { value: id, text: p.label, selected: v.stt.provider === id }))),
         h("input", { value: v.stt.model, onchange: (e) => { v.stt.model = e.target.value.trim(); }, title: "e.g. gemma4:e2b in Ollama, whisper-1 at OpenAI" })))),
+      h("div", { class: "field" }, h("label", { text: "The language you speak (speech in other languages is ignored as background sound)" }),
+        h("select", { onchange: (e) => { v.stt.language = e.target.value; } },
+          [["", "Any language (ignore nothing)"], ["en", "English"], ["fr", "French"], ["de", "German"], ["es", "Spanish"],
+           ["it", "Italian"], ["pt", "Portuguese"], ["nl", "Dutch"]]
+            .map(([k, t]) => h("option", { value: k, text: t, selected: (v.stt.language || "") === k })))),
       h("div", { class: "field" }, h("label", { text: "Gust folder (the voice server and its model)" }),
         h("input", { value: v.tts.voice_home || "", placeholder: "~/path/to/voice", onchange: (e) => { v.tts.voice_home = e.target.value.trim(); } })),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: v.hear_team, onchange: (e) => { v.hear_team = e.target.checked; } }),

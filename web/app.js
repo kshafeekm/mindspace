@@ -183,7 +183,7 @@ function tool(ev, replay) {
 
 function renderTasks() {
   const box = $("tasks");
-  const list = [...tasks.values()].filter((t) => ["queued", "running"].includes(t.status) || Date.now() / 1000 - t.started < 120).slice(-6);
+  const list = [...tasks.values()].filter((t) => ["queued", "running", "wrapping"].includes(t.status) || Date.now() / 1000 - t.started < 120).slice(-6);
   box.replaceChildren(...list.map((t) => h("div", { class: `task ${t.status}` },
     h("span", { class: "st", text: t.status }), h("b", { text: t.agent, style: `color:${colorOf(t.agent)}` }), h("span", { class: "tx", text: t.text, title: t.text }))));
 }

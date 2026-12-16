@@ -17,9 +17,10 @@ import asyncio
 import itertools
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .. import llm
+from ..config import settings
 from ..events import bus
 from ..llm import Message, ProviderError, ToolCall, ToolSpec
 from ..tools import registry
@@ -34,7 +35,10 @@ LEAD_TOOLS = [
                  "agent": {"type": "string", "description": "The teammate's name"},
                  "task": {"type": "string", "description": "Complete, self-contained instructions"}},
               "required": ["agent", "task"]}),
-    ToolSpec("cancel_task", "Cancel a teammate's task that's still running.",
+    ToolSpec("wrap_up", "Ask a teammate to stop working now and report what they've found so far. Use this when the user "
+             "wants an answer now or says to stop looking. Their report arrives as a new message.",
+             {"type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}),
+    ToolSpec("cancel_task", "Cancel a teammate's task and throw away its work. Only when the user no longer wants the result at all.",
              {"type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}),
     ToolSpec("list_tasks", "See which tasks are running or finished.", {"type": "object", "properties": {}}),
 ]
@@ -55,7 +59,8 @@ class TaskInfo:
     id: int
     agent: Profile
     text: str
-    status: str = "queued"        # queued / running / done / failed / cancelled
+    status: str = "queued"        # queued / running / wrapping / done / failed / cancelled
+    wrap: bool = False            # the lead asked for a report now, with what's been found so far
     result: str = ""
     started: float = field(default_factory=time.time)
     handle: asyncio.Task | None = None
@@ -201,7 +206,7 @@ class Mind:
             for tc in reply.tool_calls:
                 result = await self._lead_tool(tc)
                 self.history.append(Message("tool", result, tool_call_id=tc.id, name=tc.name))
-                handed_off &= tc.name in ("delegate", "cancel_task") and result.startswith("Task #")
+                handed_off &= tc.name in ("delegate", "cancel_task", "wrap_up") and result.startswith("Task #")
             if spoke and handed_off:
                 break   # it already told you what it's doing; the report will start the next turn
         self.set_state(lead.name, "idle")
@@ -220,6 +225,16 @@ class Mind:
             self.tasks[info.id] = info
             info.handle = asyncio.create_task(self._run_task(info))
             return f"Task #{info.id} started with {who.name}. Their report will arrive as a new message."
+        if tc.name == "wrap_up":
+            t = self.tasks.get(int(args.get("task_id", 0) or 0))
+            if t is None or t.handle is None or t.handle.done():
+                return "No running task with that number."
+            if t.status == "queued":
+                t.handle.cancel()
+                return f"Task #{t.id} hadn't started yet, so it's cancelled. There's nothing to report."
+            t.wrap, t.status = True, "wrapping"
+            bus.publish("task", **t.public())
+            return f"Task #{t.id}: {t.agent.name} is stopping and will report what they have. It arrives as a new message."
         if tc.name == "cancel_task":
             t = self.tasks.get(int(args.get("task_id", 0) or 0))
             if t is None or t.handle is None or t.handle.done():
@@ -285,13 +300,20 @@ class Mind:
 
     async def _work(self, info: TaskInfo) -> str:
         me = info.agent
-        provider, model, _ = llm.resolve(me.model)
+        provider, model, pid = llm.resolve(me.model)
         specs = registry.specs_for(me.skills)
         allowed = {s.name for s in specs}
         messages = [Message("system", specialist_prompt(me, self.team)), Message("user", task_message(info.text))]
         ctx = Ctx(me.name, info.id, self.gui_lock, self.guard)
+        budget = _context_tokens(pid)
         reply = None
         for _step in range(me.max_steps):
+            if info.wrap:
+                return await self._report_now(info, provider, model, messages, specs)
+            if reply is not None and _over(reply.input_tokens, messages, budget):
+                _compact(messages)
+                bus.publish("thought", agent=me.name, task=info.id,
+                            text="(Shortened older results to keep my memory small and fast.)")
             self.set_state(me.name, "thinking", f"Task #{info.id}")
             reply = await provider.chat(model, messages, specs, think=me.think, max_tokens=2048)
             bus.publish("timing", agent=me.name, ms=reply.ms, first_ms=reply.first_token_ms,
@@ -304,6 +326,9 @@ class Mind:
                 bus.publish("thought", agent=me.name, text=reply.content.strip(), task=info.id)
             images: list[bytes] = []
             for tc in reply.tool_calls:
+                if info.wrap:   # asked to report: start nothing new
+                    messages.append(Message("tool", "Not done: your lead asked you to report now.", tool_call_id=tc.id, name=tc.name))
+                    continue
                 self.set_state(me.name, "acting", tc.name)
                 res = await registry.run(tc, ctx, allowed)
                 messages.append(Message("tool", res.text, tool_call_id=tc.id, name=tc.name))
@@ -311,8 +336,63 @@ class Mind:
                     images.append(res.image)
             if images:
                 messages.append(Message("user", "Screenshot from the action above:", images=images[-1:]))
-        last = (reply.content.strip() if reply else "") or "no notes"
-        return f"I stopped after {me.max_steps} steps without finishing. Where I got to: {last[:400]}"
+        return await self._report_now(info, provider, model, messages, specs,
+                                      why=f"You've used all {me.max_steps} steps for this task.")
+
+    async def _report_now(self, info: TaskInfo, provider, model: str, messages: list[Message], specs,
+                          why: str = "Your lead needs your report now.") -> str:
+        """Stop working and report what's been found so far, instead of throwing it away."""
+        me = info.agent
+        self.set_state(me.name, "thinking", "reporting")
+        messages.append(Message("user", f"{why} Stop working and reply with what you've found so far, and say plainly "
+                                        "what you didn't get to. Don't call any tools."))
+        notes = [m.content.strip() for m in messages if m.role == "assistant" and m.content.strip()]
+        try:
+            reply = await provider.chat(model, messages, specs, think="off", max_tokens=1024)
+            text = reply.content.strip()
+        except ProviderError:
+            text = ""
+        text = text or ("My notes so far: " + " ".join(notes)[-1500:] if notes else "I hadn't found anything yet.")
+        return f"(Stopped early, as asked.) {text}" if info.wrap else f"(Out of steps.) {text}"
+
+
+# ── a specialist's memory ────────────────────────────────────────────────────────────────────
+# Web pages and window readings are big, and a local model's context is small (32K tokens with Ollama
+# here). Once the prompt passes about 55% of it, older tool results are cut down to their first lines,
+# all in one go. The prompt then stays the same for several steps, so the model's cache keeps working
+# (shortening a little every step would make it reread everything each time). The prompt tells the AI to
+# jot down what it needs as it goes, since its notes are never shortened.
+_HIGH_WATER = 0.55
+_KEEP_FULL = 2        # the latest results stay whole
+_SHORT = 400          # characters kept from an older result
+_SHORT_MARK = "[… older result shortened"
+
+
+def _context_tokens(provider_id: str) -> int:
+    conf = settings["providers"].get(provider_id, {})
+    return int(conf.get("num_ctx", 32768)) if conf.get("kind") == "ollama" else 64000
+
+
+def _over(tokens_in: int | None, messages: list[Message], budget: int) -> bool:
+    used = tokens_in or sum(len(m.content) for m in messages) // 3
+    return used > budget * _HIGH_WATER
+
+
+def _compact(messages: list[Message], keep_full: int = _KEEP_FULL, short: int = _SHORT) -> int:
+    """Shorten older tool results and drop older screenshots, in place. Returns the characters saved."""
+    tools = [i for i, m in enumerate(messages) if m.role == "tool"]
+    saved = 0
+    for i in tools[:-keep_full] if keep_full else tools:
+        m = messages[i]
+        if len(m.content) > short + 120 and _SHORT_MARK not in m.content:
+            text = (m.content[:short].rstrip() + f"\n{_SHORT_MARK} from {len(m.content)} characters to save memory. "
+                    "Your notes have what mattered; look again or reopen the page if you need more.]")
+            saved += len(m.content) - len(text)
+            messages[i] = replace(m, content=text)
+    shots = [i for i, m in enumerate(messages) if m.images]
+    for i in shots[:-1]:
+        messages[i] = replace(messages[i], images=[], content=messages[i].content + " (older screenshot removed)")
+    return saved
 
 
 mind = Mind()

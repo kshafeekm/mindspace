@@ -204,9 +204,13 @@ class VoiceMode {
       const [need, win] = talking ? VAD.barge : VAD.start;
       const hits = this.recent.slice(-win).filter(Boolean).length;
       if (hits >= need) {
+        this.stateBefore = this.state;
         this.inSpeech = true; this.utter = this.preroll; this.preroll = [];
         this.voiced = hits; this.recent = []; this.silenceRun = 0;
-        if (talking || ["thinking", "speaking"].includes(this.state)) { this.interrupt(); this.hooks.bargeIn?.(); }
+        // Cut in at once only over audio that's playing. While the lead is still thinking, wait for the
+        // words: background sound (a TV, people nearby) shouldn't cancel its reply, and if it really is
+        // you, what you said cuts in when it arrives.
+        if (talking) { this.interrupt(); this.hooks.bargeIn?.(); }
         this.setState("hearing");
       }
       return;
@@ -219,15 +223,19 @@ class VoiceMode {
   async endUtterance() {
     const frames = this.utter, voiced = this.voiced, rate = this.ctx.sampleRate;
     this.inSpeech = false; this.utter = []; this.recent = []; this.silenceRun = 0;
-    if (voiced < VAD.minVoiced) { this.setState("listening"); return; }
+    if (voiced < VAD.minVoiced) { this.resume(); return; }
     this.setState("transcribing");
     try {
       const r = await postJSON("/api/voice/transcribe", { audio: await wav16kBase64(frames, rate) });
       if (!this.on) return;
+      if (r.ignored) {   // background speech, not you
+        if (!this.inSpeech) this.resume(`Ignored background sound (${r.ignored}): "${(r.heard || "").slice(0, 40)}"`);
+        return;
+      }
       const text = `${this.carry} ${r.text}`.trim();
       if (this.inSpeech) { this.carry = text; return; }
       this.carry = "";
-      if (!/[\p{L}\p{N}]/u.test(text)) { this.setState("listening"); return; }
+      if (!/[\p{L}\p{N}]/u.test(text)) { this.resume(); return; }
       this.setState("thinking");
       this.hooks.utterance(text);
     } catch (e) {
@@ -235,6 +243,11 @@ class VoiceMode {
       this.hooks.toast?.(e.message, "error");
       this.setState("listening");
     }
+  }
+
+  /** Not you after all (a blip, or background speech): go back to what we were doing. */
+  resume(detail) {
+    this.setState(["thinking", "speaking"].includes(this.stateBefore) ? this.stateBefore : "listening", detail);
   }
 
   // ── speaking ───────────────────────────────────────────────────────────────

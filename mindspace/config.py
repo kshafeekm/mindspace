@@ -44,7 +44,9 @@ DEFAULTS: dict = {
     # The model every AI uses unless its profile picks another one.
     "default_model": {"provider": "ollama", "model": ""},
     "voice": {
-        "stt": {"provider": "ollama", "model": "gemma4:e2b"},    # any OpenAI-compatible /audio/transcriptions
+        # any OpenAI-compatible /audio/transcriptions. language: the one you speak (e.g. "en"); speech
+        # that's clearly in another script (background TV, people nearby) is then ignored. "" = any.
+        "stt": {"provider": "ollama", "model": "gemma4:e2b", "language": ""},
         "tts": {"engine": "auto", "voice_home": _default_voice_home(), "openai_voice": "alloy"},
         "hear_team": False,     # also speak what the AIs say to each other
     },

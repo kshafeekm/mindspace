@@ -26,6 +26,7 @@ import re
 import subprocess
 import tempfile
 import time
+import unicodedata
 import wave
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -327,9 +328,10 @@ async def transcribe(wav_b64: str) -> dict:
         base, key = conf.get("base_url", "https://api.openai.com/v1"), secrets.get_key(stt["provider"])
     started = time.perf_counter()
     headers = {"Authorization": f"Bearer {key}"} if key else {}
+    lang = (stt.get("language") or "").strip().lower()
+    data = {"model": stt["model"], "response_format": "json", "temperature": "0", **({"language": lang} if lang else {})}
     async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as c:
-        r = await c.post(f"{base}/audio/transcriptions", headers=headers,
-                         data={"model": stt["model"], "response_format": "json", "temperature": "0"},
+        r = await c.post(f"{base}/audio/transcriptions", headers=headers, data=data,
                          files={"file": ("speech.wav", wav, "audio/wav")})
     if r.status_code >= 400:
         try:
@@ -337,7 +339,32 @@ async def transcribe(wav_b64: str) -> dict:
         except (ValueError, KeyError, TypeError):
             msg = r.text[:300]
         raise RuntimeError(msg)
-    return {"text": r.json().get("text", "").strip(), "ms": round((time.perf_counter() - started) * 1000)}
+    text = r.json().get("text", "").strip()
+    ms = round((time.perf_counter() - started) * 1000)
+    why = noise_reason(text, lang)
+    if why:
+        return {"text": "", "ignored": why, "heard": text[:200], "ms": ms}
+    return {"text": text, "ms": ms}
+
+
+# Languages written in Latin letters: for these, text that's mostly in another script isn't you.
+_LATIN_LANGS = {"en", "fr", "de", "es", "it", "pt", "nl", "sv", "da", "no", "nb", "fi", "pl", "cs", "ro", "hu",
+                "tr", "id", "ms", "vi", "sw", "ga", "cy", "is", "et", "lv", "lt", "sk", "sl", "hr", "tl"}
+
+
+def noise_reason(text: str, lang: str = "") -> str:
+    """Why a transcript looks like background sound rather than you ("" if it looks like you).
+    The speech model writes down whatever it hears, in whatever language, so a TV or people talking
+    nearby come through as text. Each such line would otherwise reach the lead and cut it off."""
+    bare = re.sub(r"[\[(*][^\])*]*[\])*]", " ", text)          # [music], (noise), *silence*
+    letters = [ch for ch in bare if ch.isalpha()]
+    if not letters:
+        return "no words"
+    if lang in _LATIN_LANGS:
+        other = sum(1 for ch in letters if not unicodedata.name(ch, "").startswith("LATIN"))
+        if other / len(letters) > 0.3:
+            return f"not {lang}"
+    return ""
 
 
 async def status() -> dict:
