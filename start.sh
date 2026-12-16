@@ -11,4 +11,5 @@ if [ ! -d "$HOME/Library/Caches/ms-playwright" ]; then
   echo "Getting the AIs' own browser (Chromium, about 150 MB, once)…"
   uv run playwright install chromium
 fi
-exec uv run python -m mindspace
+# Run Python directly (not through uv) so Ctrl-C, or quitting Mindspace.app, reaches the server.
+exec "$PWD/.venv/bin/python" -m mindspace

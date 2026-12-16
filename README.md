@@ -13,15 +13,20 @@ The suggested team is **Vizion** (lead), **Jarvys** (Mac operator), **Edyth** (w
 
 ## Quick start
 
-You need a Mac with Apple Silicon, [uv](https://docs.astral.sh/uv/) (`brew install uv`) and either [Ollama](https://ollama.com) with a model that can call tools, or an API key.
+You need a Mac with Apple Silicon, [uv](https://docs.astral.sh/uv/) (`brew install uv`), the Xcode command-line tools (`xcode-select --install`), and either [Ollama](https://ollama.com) with a model that can call tools, or an API key.
 
 ```bash
 git clone <this repo> mindspace && cd mindspace
 ollama pull gemma4:e2b          # listening (speech to text); any tool-calling chat model too
-./start.sh                      # then open http://127.0.0.1:8790
+macos/build-app.sh              # builds Mindspace.app in this folder
+open Mindspace.app              # starts Mindspace and opens http://127.0.0.1:8790
 ```
 
-`start.sh` installs the Python packages, downloads the AIs' own Chromium once (about 150 MB), and starts the server. The first visit opens setup:
+Mindspace.app is a small launcher. It runs `start.sh`, which installs the Python packages, downloads the AIs' own Chromium once (about 150 MB), and starts the server. Running it as its own app matters on a Mac: macOS then asks about **Mindspace** for each permission, instead of Terminal (which would give every script you run there the same access). Calendar and Reminders only work this way, because macOS lets an app ask for them only if it says why. Keep the app in this folder; drag it to the Dock if you like. Quit it (⌘Q) to stop the server; click its Dock icon to open the workspace again. Logs go to `data/mindspace.log`.
+
+`./start.sh` in a terminal also works, for everything except Calendar and Reminders.
+
+The first visit opens setup:
 
 1. **Brain**: pick the model. *Test it* times one tool call and checks the model can use tools.
 2. **Your team**: the lead asks "What should *Jarvys* do for you?" for each AI. Answer in your own words and it drafts a profile (purpose, personality, what it may use) for you to edit.
@@ -33,7 +38,7 @@ Everything stays editable in **Settings**.
 
 ## macOS permissions
 
-Give these to the app Mindspace runs from (Terminal, iTerm, …). The Permissions page names it.
+Give these to **Mindspace** (or to Terminal, if you run `./start.sh` there). The Permissions page names the app and has buttons to the right System Settings pages. The app is signed for your Mac only, and macOS remembers permissions by that signature, so after rebuilding it you grant them again.
 
 | Permission | What it's for |
 | --- | --- |
@@ -41,7 +46,7 @@ Give these to the app Mindspace runs from (Terminal, iTerm, …). The Permission
 | Screen & System Audio Recording | Screenshots, when reading the window isn't enough |
 | Input Monitoring | The kill switch (Esc twice), and AIs waiting while you use the mouse |
 
-Calendar, Reminders, Notes and Mail ask the first time they're used. The browser asks for the microphone when you switch voice on. With no microphone (a Mac mini has none built in), voice mode still speaks the replies to what you type, and picks up a mic (AirPods, an iPhone via Continuity, USB) as soon as one connects.
+Calendar, Reminders, Notes and Mail ask the first time they're used (Calendar and Reminders only when running as Mindspace.app). The browser asks for the microphone when you switch voice on. With no microphone (a Mac mini has none built in), voice mode still speaks the replies to what you type, and picks up a mic (AirPods, an iPhone via Continuity, USB) as soon as one connects.
 
 ## Models
 
@@ -92,6 +97,7 @@ mindspace/
   voice/     listening, speaking, voice design
   main.py    the server
 web/         the workspace: mind map, panels, voice, setup (plain JS, no build step)
+macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mindspace itself
 ```
 
 ## Safety

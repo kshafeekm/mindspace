@@ -1,6 +1,10 @@
 # Everything you create while using Mindspace: settings, your team, sessions, voices, browser profile
 data/
 
+# Built on each Mac by macos/build-app.sh
+/Mindspace.app
+/Mindspace.app.build
+
 .venv/
 __pycache__/
 *.pyc

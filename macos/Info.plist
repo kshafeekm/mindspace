@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Mindspace</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mindspace</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.mindspace</string>
+	<key>CFBundleExecutable</key>
+	<string>Mindspace</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Your AIs read your calendar and add events when you ask them to.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Your AIs read your calendar and add events when you ask them to.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Your AIs read your reminders and add new ones when you ask them to.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Your AIs read your reminders and add new ones when you ask them to.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Your AIs make notes in Notes and draft emails in Mail when you ask them to.</string>
+</dict>
+</plist>
