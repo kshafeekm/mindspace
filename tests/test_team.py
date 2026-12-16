@@ -42,5 +42,6 @@ def test_lead_addresses_you_by_your_chosen_title():
     assert 'Address the user as "Sir"' in sir and "Shall I have Jarvys save it, Sir?" in sir
     plain = lead_prompt(team, address="")
     assert "Sir" not in plain and "Shall I have Jarvys save it?" in plain
+    assert "Pass on a teammate's doubts" in plain
     assert 'call them "Sir"' in specialist_prompt(team.specialists[0], team, address="Sir")
     assert "call them" not in specialist_prompt(team.specialists[0], team, address="")
