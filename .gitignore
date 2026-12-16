@@ -1,0 +1,9 @@
+# Everything you create while using Mindspace: settings, your team, sessions, voices, browser profile
+data/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+.env

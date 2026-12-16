@@ -1,0 +1,30 @@
+[project]
+name = "mindspace"
+version = "0.1.0"
+description = "A team of AIs that lives in one mind: talk to the lead, it hands work to specialists that operate your Mac"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+    "pydantic>=2.8",
+    "keyring>=25",
+    "openai>=1.60",
+    "anthropic>=0.50",
+    "playwright>=1.48",
+    "pyobjc-framework-Cocoa>=11; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=11; sys_platform == 'darwin'",
+    "pyobjc-framework-eventkit>=11 ; sys_platform == 'darwin'",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
