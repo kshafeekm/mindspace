@@ -33,3 +33,14 @@ def test_trim_starts_with_user():
     m.history = [Message("user" if i % 3 == 0 else "assistant", str(i)) for i in range(90)]
     m._trim()
     assert m.history[0].role == "user" and len(m.history) <= 45
+
+
+def test_lead_addresses_you_by_your_chosen_title():
+    from mindspace.agents.prompts import lead_prompt, specialist_prompt
+    team = Team.load()
+    sir = lead_prompt(team, address="Sir")
+    assert 'Address the user as "Sir"' in sir and "Shall I have Jarvys save it, Sir?" in sir
+    plain = lead_prompt(team, address="")
+    assert "Sir" not in plain and "Shall I have Jarvys save it?" in plain
+    assert 'call them "Sir"' in specialist_prompt(team.specialists[0], team, address="Sir")
+    assert "call them" not in specialist_prompt(team.specialists[0], team, address="")

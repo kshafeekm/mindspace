@@ -32,6 +32,8 @@ def _default_voice_home() -> str:
 
 DEFAULTS: dict = {
     "setup_done": False,
+    # How the team addresses you: "Sir", "Ma'am", "Boss", your name… Empty = no title, just "you".
+    "address_as": "",
     "providers": {
         "ollama": {"kind": "ollama", "label": "Ollama (on this Mac)", "base_url": "http://127.0.0.1:11434", "num_ctx": 32768},
         "anthropic": {"kind": "anthropic", "label": "Anthropic (Claude)"},

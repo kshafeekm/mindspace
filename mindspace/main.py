@@ -71,7 +71,8 @@ async def ws(sock: WebSocket):
     await sock.accept()
     q = bus.subscribe()
     await sock.send_json({"type": "hello", **mind.snapshot(), "recent": list(bus.recent)[-250:],
-                          "setup_done": settings["setup_done"], "hear_team": settings["voice"]["hear_team"]})
+                          "setup_done": settings["setup_done"], "hear_team": settings["voice"]["hear_team"],
+                          "address_as": settings["address_as"]})
 
     async def pump():
         while True:
@@ -110,7 +111,7 @@ async def get_settings():
     return _public_settings()
 
 
-_EDITABLE = {"setup_done", "providers", "default_model", "voice", "safety"}
+_EDITABLE = {"setup_done", "address_as", "providers", "default_model", "voice", "safety"}
 
 
 @app.patch("/api/settings")
@@ -118,6 +119,8 @@ async def patch_settings(patch: dict):
     bad = set(patch) - _EDITABLE
     if bad:
         raise HTTPException(400, f"Can't change {', '.join(sorted(bad))}.")
+    if "address_as" in patch:
+        patch["address_as"] = " ".join(str(patch["address_as"]).split())[:40]
     settings.update(patch)
     for pid in settings["providers"]:
         llm.forget(pid)

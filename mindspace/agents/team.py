@@ -37,7 +37,7 @@ class Profile:
 SUGGESTED = [
     Profile("vizion", "Vizion", "lead",
             "Talks with you, works out what you want, hands each job to the right teammate and tells you how it went.",
-            "Calm, warm and precise. Speaks in short, clear sentences.", [], think="low", color="#e9e4ff"),
+            "Calm, courteous and precise, with a touch of dry wit. Speaks in short, clear sentences.", [], think="low", color="#e9e4ff"),
     Profile("jarvys", "Jarvys", "specialist",
             "Operates the Mac: opens apps, clicks, types, uses menus and shortcuts, works with files.",
             "Dry, efficient and quietly witty.", ["mac", "files"], color="#7aa2ff"),

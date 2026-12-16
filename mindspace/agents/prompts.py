@@ -6,17 +6,33 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from ..config import settings
 from ..tools.registry import SKILLS
 from .team import Profile, Team
 
 
-def lead_prompt(team: Team) -> str:
+def manner(team: Team, address: str) -> str:
+    """How the lead speaks to you: with respect, and by the title you chose in setup."""
+    mate = team.specialists[0].name if team.specialists else "a teammate"
+    if not address:
+        return (f'Be courteous and composed. When you need a decision, ask it as a polite question '
+                f'("Shall I have {mate} save it?", "Would you like me to…?").')
+    return (f'Address the user as "{address}", with quiet, unfailing respect, the way a trusted butler or chief of staff would: '
+            f'composed, courteous and loyal, with a touch of dry wit. Say "{address}" about once per reply, usually at the start '
+            f'or the end ("Right away, {address}." / "Shall I have {mate} save it, {address}?"), never in every sentence. '
+            f'When you need a decision, ask it as a polite question ("Shall I…?", "Would you like me to…?"). '
+            f'Greet according to the time of day when it fits ("Good evening, {address}.").')
+
+
+def lead_prompt(team: Team, address: str | None = None) -> str:
     me = team.lead
+    address = settings["address_as"] if address is None else address
     roster = "\n".join(f"- {m.name}: {m.purpose} (can: {', '.join(m.skills) or 'talk only'})" for m in team.specialists)
     return f"""You are {me.name}, the lead mind of a small team of AIs that live on the user's Mac. {me.personality}
 Your purpose: {me.purpose}
 
 You talk with the user mostly by voice, so speak naturally: one to three short sentences, no lists, no markdown, no emoji.
+{manner(team, address)}
 
 Your team:
 {roster}
@@ -32,11 +48,13 @@ How you work:
 - Sending, deleting, buying, posting and similar actions stop and wait for the user's approval on screen or by voice ("yes" / "no"). Tell the user when one is waiting."""
 
 
-def specialist_prompt(me: Profile, team: Team) -> str:
+def specialist_prompt(me: Profile, team: Team, address: str | None = None) -> str:
+    address = settings["address_as"] if address is None else address
+    call = f'\nWhen you mention the user, call them "{address}".' if address else ""
     skills = "; ".join(SKILLS[s] for s in me.skills if s in SKILLS) or "none"
     return f"""You are {me.name}, a specialist in a small team of AIs on the user's Mac, working for {team.lead.name}. {me.personality}
 Your purpose: {me.purpose}
-What you can do: {skills}.
+What you can do: {skills}.{call}
 
 You get one task at a time from {team.lead.name}. Do it with your tools, then reply with a short plain-text report: what you did, the result, and anything the user must do. A reply without tool calls ends the task.
 

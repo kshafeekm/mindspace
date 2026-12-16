@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 const map = new MindMap($("mapSvg"), $("bubbles"));
-let team = [], ws = null, lead = null, setupDone = true, hearTeam = false;
+let team = [], ws = null, lead = null, setupDone = true, hearTeam = false, addressAs = "";
 let live = null;                 // the lead's reply being streamed into the Conversation panel
 const tasks = new Map(), approvalsOpen = new Map();
 
@@ -120,7 +120,7 @@ function handle(ev, replay) {
 }
 
 function hello(ev) {
-  setupDone = ev.setup_done; hearTeam = ev.hear_team;
+  setupDone = ev.setup_done; hearTeam = ev.hear_team; addressAs = ev.address_as || "";
   setTeam(ev.team);
   $("talkLog").replaceChildren(); $("teamLog").replaceChildren(); $("actLog").replaceChildren();
   live = null; tasks.clear();
@@ -211,7 +211,7 @@ function approval(ev, replay) {
     map.setState(ev.agent, "waiting", "waiting for you");
     selectTab("approvals");
     toast(`${ev.agent} needs your OK: ${ev.summary}`);
-    if (voice.on) voice.sayLine(`${ev.agent} needs your OK to ${ev.summary.charAt(0).toLowerCase() + ev.summary.slice(1)}. Yes or no?`, lead?.name);
+    if (voice.on) voice.sayLine(askLine(ev), lead?.name);
   } else {
     approvalsOpen.delete(ev.id);
     if (card) {
@@ -237,10 +237,16 @@ function chip(key, html, cls = "", onclick = null) {
   }));
 }
 
+// How the lead asks for your OK out loud: "Sir, Jarvys would like to move notes.txt to the Trash. Shall I allow it?"
+function askLine(ev) {
+  const what = ev.summary.charAt(0).toLowerCase() + ev.summary.slice(1);
+  return `${addressAs ? addressAs + ", " : ""}${ev.agent} would like to ${what}. Shall I allow it?`;
+}
+
 async function refreshChips() {
   try {
     const [s, p] = await Promise.all([api("/api/settings"), api("/api/permissions")]);
-    hearTeam = s.voice.hear_team;
+    hearTeam = s.voice.hear_team; addressAs = s.address_as || "";
     const dm = s.default_model;
     chip("brain", dm.model ? `Brain <b>${escapeHtml(dm.model.replace(/^.*\//, ""))}</b>` : "No model picked", dm.model ? "" : "warn", () => Setup.open("settings", "brain"));
     chip("guard", p.guard ? "Kill switch <b>Esc Esc</b>" : "Kill switch needs Input Monitoring", p.guard ? "" : "warn", () => Setup.open("settings", "permissions"));

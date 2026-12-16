@@ -124,7 +124,7 @@ const Setup = {
     try {
       if (!this.s.default_model.model) throw new Error("Pick a model on the Brain page.");
       await api("/api/team", "PUT", this.team);
-      await api("/api/settings", "PATCH", { default_model: this.s.default_model, providers: this.s.providers,
+      await api("/api/settings", "PATCH", { address_as: this.s.address_as || "", default_model: this.s.default_model, providers: this.s.providers,
         voice: this.s.voice, safety: this.s.safety, ...(finish ? { setup_done: true } : {}) });
       this.close();
       toast(finish ? "Your Mindspace is ready. Say hello to " + (this.team.find((m) => m.role === "lead")?.name || "your lead") + "." : "Saved.");
@@ -212,6 +212,7 @@ const Setup = {
 
   page_team(b) {
     const lead = this.team.find((m) => m.role === "lead") || this.team[0];
+    b.append(this.addressCard(lead));
     b.append(h("div", { class: "asks" }, h("div", { class: "bub" },
       h("b", { text: `${lead?.name || "Lead"}: ` }), "I'm the one you'll talk to. Tell me about the others: what should each of them do for you? Answer in your own words; I'll turn it into a profile you can edit.")));
     for (const m of this.team) b.append(this.memberCard(m, lead));
@@ -221,6 +222,23 @@ const Setup = {
         color: this.info.colors[n % this.info.colors.length], max_steps: 30 });
       this.render();
     } }));
+  },
+
+  // "How should we address you?" Sir, Ma'am, Boss, a name, or nothing.
+  addressCard(lead) {
+    const s = this.s, cur = s.address_as || "";
+    const presets = ["Sir", "Ma'am", "Boss"];
+    const custom = h("input", { placeholder: "Your name, or any title", value: presets.includes(cur) ? "" : cur,
+      oninput: (e) => { s.address_as = e.target.value.trim(); }, onchange: () => this.render() });
+    const pick = (v) => { s.address_as = v; custom.value = ""; this.render(); };
+    const choices = h("div", { class: "skills" },
+      [...presets.map((p) => [p, p]), ["", "Just \"you\""]].map(([v, t]) =>
+        h("button", { class: `skill ${cur === v && (v || !custom.value) ? "on" : ""}`, text: t, onclick: () => pick(v) })));
+    const example = cur ? `"Right away, ${cur}." · "Shall I have Jarvys save it, ${cur}?"` : `"Right away." · "Shall I have Jarvys save it?"`;
+    return h("div", { class: "card" },
+      h("div", { class: "asks" }, h("div", { class: "bub" }, h("b", { text: `${lead?.name || "Lead"}: ` }), "First, how should we address you?")),
+      h("div", { class: "inline" }, choices, custom),
+      h("p", { class: "dim", style: "margin:0", text: `They'll speak like this: ${example.replace(/Jarvys/g, this.team.find((m) => m.role !== "lead")?.name || "a teammate")}` }));
   },
 
   memberCard(m, lead) {
