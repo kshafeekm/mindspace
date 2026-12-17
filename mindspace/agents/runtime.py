@@ -35,11 +35,23 @@ LEAD_TOOLS = [
                  "agent": {"type": "string", "description": "The teammate's name"},
                  "task": {"type": "string", "description": "Complete, self-contained instructions"}},
               "required": ["agent", "task"]}),
-    ToolSpec("wrap_up", "Ask a teammate to stop working now and report what they've found so far. Use this when the user "
-             "wants an answer now or says to stop looking. Their report arrives as a new message.",
-             {"type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}),
-    ToolSpec("cancel_task", "Cancel a teammate's task and throw away its work. Only when the user no longer wants the result at all.",
-             {"type": "object", "properties": {"task_id": {"type": "integer"}}, "required": ["task_id"]}),
+    ToolSpec("tell", "Pass a message to a teammate while they work: the user's correction, an extra detail, or a change of "
+             "plan for the task they're doing now. They read it before their next step. Use this, not delegate, for "
+             "anything about a task already under way (a new task would wait until the current one ends).",
+             {"type": "object", "properties": {
+                 "agent": {"type": "string", "description": "The teammate's name"},
+                 "message": {"type": "string", "description": "What to tell them, complete and clear"}},
+              "required": ["agent", "message"]}),
+    ToolSpec("wrap_up", "Ask a teammate to stop what they're doing now and report what they've found so far. Use this when "
+             "the user wants an answer now or says to stop looking. Name the teammate. Their report arrives as a new message.",
+             {"type": "object", "properties": {
+                 "agent": {"type": "string", "description": "The teammate's name"},
+                 "task_id": {"type": "integer", "description": "Optional: one task's number"}}}),
+    ToolSpec("cancel_task", "Throw away a teammate's work: give their name to cancel what they're doing and anything queued "
+             "for them, or a task_id to cancel just that task. Only when the user no longer wants the result at all.",
+             {"type": "object", "properties": {
+                 "agent": {"type": "string", "description": "The teammate's name"},
+                 "task_id": {"type": "integer", "description": "Optional: one task's number"}}}),
     ToolSpec("list_tasks", "See which tasks are running or finished.", {"type": "object", "properties": {}}),
 ]
 
@@ -61,6 +73,7 @@ class TaskInfo:
     text: str
     status: str = "queued"        # queued / running / wrapping / done / failed / cancelled
     wrap: bool = False            # the lead asked for a report now, with what's been found so far
+    notes: list[str] = field(default_factory=list)   # messages from the lead, read before the next step
     result: str = ""
     started: float = field(default_factory=time.time)
     handle: asyncio.Task | None = None
@@ -206,7 +219,7 @@ class Mind:
             for tc in reply.tool_calls:
                 result = await self._lead_tool(tc)
                 self.history.append(Message("tool", result, tool_call_id=tc.id, name=tc.name))
-                handed_off &= tc.name in ("delegate", "cancel_task", "wrap_up") and result.startswith("Task #")
+                handed_off &= tc.name in ("delegate", "tell", "cancel_task", "wrap_up") and result.startswith("Task #")
             if spoke and handed_off:
                 break   # it already told you what it's doing; the report will start the next turn
         self.set_state(lead.name, "idle")
@@ -221,31 +234,81 @@ class Mind:
                 return f"No teammate called {args.get('agent')!r}. Your teammates: {names}."
             if not task:
                 return "The task is empty. Say what they should do."
+            busy, _ = self._tasks_of(who)
             info = TaskInfo(next(self._ids), who, task)
             self.tasks[info.id] = info
             info.handle = asyncio.create_task(self._run_task(info))
+            if busy:
+                return (f"Task #{info.id} queued: {who.name} is still on task #{busy.id} and will start this when that ends. "
+                        f"If this corrects or changes task #{busy.id}, cancel #{info.id} and use tell instead.")
             return f"Task #{info.id} started with {who.name}. Their report will arrive as a new message."
-        if tc.name == "wrap_up":
-            t = self.tasks.get(int(args.get("task_id", 0) or 0))
-            if t is None or t.handle is None or t.handle.done():
-                return "No running task with that number."
-            if t.status == "queued":
-                t.handle.cancel()
-                return f"Task #{t.id} hadn't started yet, so it's cancelled. There's nothing to report."
-            t.wrap, t.status = True, "wrapping"
-            bus.publish("task", **t.public())
-            return f"Task #{t.id}: {t.agent.name} is stopping and will report what they have. It arrives as a new message."
-        if tc.name == "cancel_task":
-            t = self.tasks.get(int(args.get("task_id", 0) or 0))
-            if t is None or t.handle is None or t.handle.done():
-                return "No running task with that number."
-            t.handle.cancel()
-            return f"Task #{t.id} cancelled."
+        if tc.name == "tell":
+            who = self.team.find(str(args.get("agent", "")))
+            text = str(args.get("message", "")).strip()
+            if who is None or who is self.team.lead:
+                return f"No teammate called {args.get('agent')!r}. Your teammates: {', '.join(m.name for m in self.team.specialists)}."
+            if not text:
+                return "The message is empty."
+            running, queued = self._tasks_of(who)
+            if running is None:
+                if queued:
+                    return (f"{who.name} hasn't started task #{queued[0].id} yet, so they can't read messages. Cancel it and "
+                            "delegate again with the change included.")
+                return f"{who.name} isn't working on anything. To give them work, use delegate."
+            running.notes.append(text)
+            bus.publish("msg", frm=self.team.lead.name, to=who.name, text=text, kind="tell", task=running.id)
+            return f"Task #{running.id}: passed to {who.name}. They'll read it before their next step."
+        if tc.name in ("wrap_up", "cancel_task"):
+            who, picked = self._target(args)
+            if who is None:
+                return "Say which teammate (their name), or a task number from list_tasks."
+            running, queued = self._tasks_of(who)
+            if tc.name == "cancel_task":
+                doomed = [picked] if picked else [t for t in (running, *queued) if t]
+                if not doomed or any(t.handle.done() for t in doomed):
+                    return f"{who.name} has no task like that running or waiting."
+                for t in doomed:
+                    t.handle.cancel()
+                return "Task " + ", ".join(f"#{t.id}" for t in doomed) + f" cancelled ({who.name})."
+            # wrap_up: whatever they're doing now stops and reports. If the task named was only queued, it's
+            # dropped too: there's nothing in it to report, and "stop" meant the work that's under way.
+            said = []
+            if picked and picked.status == "queued":
+                picked.handle.cancel()
+                said.append(f"#{picked.id} hadn't started, so it's cancelled")
+            if running is None:
+                return ("Task " + "; ".join(said) + ". Nothing else was running.") if said else f"{who.name} isn't working on anything."
+            if not running.wrap:
+                running.wrap, running.status = True, "wrapping"
+                bus.publish("task", **running.public())
+            said.insert(0, f"#{running.id}: {who.name} is stopping and will report what they have (it arrives as a new message)")
+            rest = [t for t in queued if t is not picked]
+            if rest:
+                said.append(f"still queued for them: {', '.join(f'#{t.id}' for t in rest)} (cancel_task if the user doesn't want it)")
+            return "Task " + "; ".join(said) + "."
         if tc.name == "list_tasks":
             if not self.tasks:
                 return "No tasks yet."
             return "\n".join(f"#{t.id} {t.agent.name} [{t.status}]: {t.text[:100]}" for t in list(self.tasks.values())[-15:])
         return f"Unknown tool {tc.name!r}."
+
+    def _tasks_of(self, who: Profile) -> tuple[TaskInfo | None, list[TaskInfo]]:
+        """A teammate's task under way (if any) and the ones waiting for them."""
+        live = [t for t in self.tasks.values() if t.agent is who and t.handle is not None and not t.handle.done()]
+        return (next((t for t in live if t.status in ("running", "wrapping")), None),
+                [t for t in live if t.status == "queued"])
+
+    def _target(self, args: dict) -> tuple[Profile | None, TaskInfo | None]:
+        """The teammate (and the one task, if a number was given) a wrap_up or cancel_task means."""
+        picked = self.tasks.get(int(args.get("task_id", 0) or 0))
+        if picked is not None and (picked.handle is None or picked.handle.done()):
+            picked = None
+        who = self.team.find(str(args.get("agent", "") or "")) if args.get("agent") else None
+        if who is None and picked is not None:
+            who = picked.agent
+        if picked is not None and picked.agent is not who:
+            picked = None
+        return (who if who is not self.team.lead else None), picked
 
     def _repair(self) -> None:
         """After a cut-off turn, make sure every tool call has an answer, so the history stays valid."""
@@ -310,6 +373,11 @@ class Mind:
         for _step in range(me.max_steps):
             if info.wrap:
                 return await self._report_now(info, provider, model, messages, specs)
+            if info.notes:
+                notes, info.notes = info.notes, []
+                messages.append(Message("user", f"Message from {self.team.lead.name}, passing on the user (it changes or adds "
+                                                "to your task; follow it):\n" + "\n".join(f"- {n}" for n in notes)))
+                bus.publish("thought", agent=me.name, task=info.id, text="(Got a new message from my lead.)")
             if reply is not None and _over(reply.input_tokens, messages, budget):
                 _compact(messages)
                 bus.publish("thought", agent=me.name, task=info.id,
@@ -326,8 +394,9 @@ class Mind:
                 bus.publish("thought", agent=me.name, text=reply.content.strip(), task=info.id)
             images: list[bytes] = []
             for tc in reply.tool_calls:
-                if info.wrap:   # asked to report: start nothing new
-                    messages.append(Message("tool", "Not done: your lead asked you to report now.", tool_call_id=tc.id, name=tc.name))
+                if info.wrap or info.notes:   # asked to report, or a new message to read first: start nothing new
+                    why = "your lead asked you to report now" if info.wrap else "a new message from your lead arrived; read it first"
+                    messages.append(Message("tool", f"Not done: {why}.", tool_call_id=tc.id, name=tc.name))
                     continue
                 self.set_state(me.name, "acting", tc.name)
                 res = await registry.run(tc, ctx, allowed)

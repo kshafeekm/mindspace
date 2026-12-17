@@ -144,6 +144,7 @@ class Hud {
       case "tool": if (ev.phase === "start") this.log(ev, ev.agent, `${ev.tool} ${this.argText(ev.args)}`); break;
       case "msg":
         if (ev.kind === "delegate") this.log(ev, ev.frm, `→ ${ev.to}  task #${ev.task}`);
+        else if (ev.kind === "tell") this.log(ev, ev.frm, `→ ${ev.to}  message #${ev.task}`);
         else if (ev.kind === "report") this.log(ev, ev.frm, `⇢ ${ev.to}  report #${ev.task}`);
         break;
       case "user": this.log(ev, "You", `“${ev.text.slice(0, 40)}${ev.text.length > 40 ? "…" : ""}”`); break;

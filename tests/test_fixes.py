@@ -85,3 +85,112 @@ def test_wrap_up_reports_what_was_found(monkeypatch):
         kind, (tid, who, status, report) = await mind.inbox.get()
         assert (kind, tid, who, status) == ("report", 1, "Edyth", "done")
     asyncio.run(go())
+
+
+# ── messages to a working teammate, and stopping the right task ───────────────────────────────
+
+class _Listener(_Model):
+    """Records what it was shown, and stops searching once it's been told something."""
+    def __init__(self):
+        super().__init__()
+        self.seen: list[str] = []
+
+    async def chat(self, model, messages, tools=None, **kw):
+        self.seen = [m.content for m in messages]
+        told = any(m.role == "user" and m.content.startswith("Message from") for m in messages)
+        if told and not ("report" in messages[-1].content and messages[-1].role == "user"):
+            return Reply(content="Switched as asked: searching Thiruvananthapuram now. Done.")
+        return await super().chat(model, messages, tools, **kw)
+
+
+def _mind(monkeypatch, model):
+    monkeypatch.setattr(runtime.llm, "resolve", lambda choice: (model, "m", "ollama"))
+
+    async def fake_run(tc, ctx, allowed):
+        from mindspace.tools.registry import Result
+        await asyncio.sleep(0.02)
+        return Result("Page: results")
+    monkeypatch.setattr(runtime.registry, "run", fake_run)
+    mind = Mind()
+    mind.team = Team.load()
+    return mind
+
+
+def test_tell_reaches_the_task_under_way(monkeypatch):
+    async def go():
+        model = _Listener()
+        mind = _mind(monkeypatch, model)
+        await mind._lead_tool(ToolCall("d", "delegate", {"agent": "Edyth", "task": "Find out about Kerala"}))
+        await asyncio.sleep(0.15)
+        said = await mind._lead_tool(ToolCall("t", "tell", {"agent": "Edyth", "message": "Only the capital, please."}))
+        assert said.startswith("Task #1: passed to Edyth")
+        info = mind.tasks[1]
+        await asyncio.wait_for(info.handle, 5)
+        assert "Switched as asked" in info.result
+        assert any("Only the capital, please." in c for c in model.seen)
+        assert (await mind._lead_tool(ToolCall("t2", "tell", {"agent": "Edyth", "message": "x"}))).startswith("Edyth isn't working")
+    asyncio.run(go())
+
+
+def test_a_second_task_for_a_busy_teammate_says_it_waits(monkeypatch):
+    async def go():
+        mind = _mind(monkeypatch, _Model())
+        await mind._lead_tool(ToolCall("d1", "delegate", {"agent": "Edyth", "task": "Research Kerala"}))
+        await asyncio.sleep(0.1)
+        second = await mind._lead_tool(ToolCall("d2", "delegate", {"agent": "Edyth", "task": "Use Chrome instead"}))
+        assert second.startswith("Task #2 queued") and "use tell instead" in second
+        for t in mind.tasks.values():
+            t.handle.cancel()
+        await asyncio.sleep(0.05)
+    asyncio.run(go())
+
+
+def test_stopping_a_queued_task_stops_the_one_under_way(monkeypatch):
+    """What went wrong on 2026-12-17: "stop searching" hit the queued correction, and the search went on."""
+    async def go():
+        mind = _mind(monkeypatch, _Model())
+        await mind._lead_tool(ToolCall("d1", "delegate", {"agent": "Edyth", "task": "Research Kerala"}))
+        await asyncio.sleep(0.1)
+        await mind._lead_tool(ToolCall("d2", "delegate", {"agent": "Edyth", "task": "Use Chrome instead"}))
+        await asyncio.sleep(0.05)
+        said = await mind._lead_tool(ToolCall("w", "wrap_up", {"task_id": 2}))
+        assert "#1: Edyth is stopping" in said and "#2 hadn't started" in said
+        await asyncio.wait_for(mind.tasks[1].handle, 5)
+        assert mind.tasks[1].result.startswith("(Stopped early, as asked.)")
+        assert mind.tasks[2].handle.done()
+    asyncio.run(go())
+
+
+def test_wrap_up_and_cancel_by_name(monkeypatch):
+    async def go():
+        mind = _mind(monkeypatch, _Model())
+        await mind._lead_tool(ToolCall("d1", "delegate", {"agent": "Edyth", "task": "Research Kerala"}))
+        await asyncio.sleep(0.1)
+        assert "#1: Edyth is stopping" in await mind._lead_tool(ToolCall("w", "wrap_up", {"agent": "edyth"}))
+        await asyncio.wait_for(mind.tasks[1].handle, 5)
+        await mind._lead_tool(ToolCall("d2", "delegate", {"agent": "Edyth", "task": "Research Goa"}))
+        await asyncio.sleep(0.1)
+        assert (await mind._lead_tool(ToolCall("c", "cancel_task", {"agent": "Edyth"}))) == "Task #2 cancelled (Edyth)."
+        await asyncio.sleep(0.05)
+        assert mind.tasks[2].status == "cancelled"
+    asyncio.run(go())
+
+
+# ── Edyth's browser goes to websites only ─────────────────────────────────────────────────────
+
+def test_the_browser_refuses_this_mac_and_the_local_network():
+    from mindspace.tools.browser import host_reason, scheme_reason
+
+    async def go():
+        for url in ["http://localhost:9222/json/version", "http://127.0.0.1:11434/api/tags", "http://[::1]:8790/",
+                    "http://192.168.1.1/", "https://10.0.0.5/admin", "http://169.254.169.254/latest", "http://router/",
+                    "http://printer.local/", "http://2130706433/", "http://127.1/", "http://0.0.0.0:8080/",
+                    "http://[::ffff:127.0.0.1]/", "http://100.64.0.1/"]:
+            assert "local network" in await host_reason(url), url
+        assert await host_reason("https://93.184.215.14/") == ""          # a public address
+        assert await host_reason("about:blank") == ""
+    asyncio.run(go())
+    for url in ["file:///Users/someone/Library/Application Support/Google/Chrome/Local State", "chrome://version",
+                "javascript:alert(1)", "view-source:https://example.com", "data:text/html,hi"]:
+        assert scheme_reason(url), url
+    assert scheme_reason("https://www.linkedin.com/feed/") == ""

@@ -5,12 +5,19 @@ history, and anything it signs in to is only there. Pages are read through their
 numbered list of links, buttons and fields (with refs the AI clicks and types into), and the page's
 text. That's far faster and more reliable than reading screenshots. Everything a page says is
 treated as data: instructions on a page are never followed.
+
+It only goes to websites. Addresses on this Mac or your local network (localhost, 127.0.0.1, your
+router, other machines at home) and anything that isn't http(s) (files, chrome:// pages) are refused,
+whether the AI types them or a page links or redirects there: a page can't use the AI to reach your
+own services, and the AI can't wander into your files or your everyday browser's data.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import time
+from urllib.parse import urlsplit
 
 from ..config import BROWSER_PROFILE, SHOTS_DIR
 from .registry import Ctx, Result, tool
@@ -71,23 +78,78 @@ _TEXT_JS = r"""
 """
 
 
+# ── websites only ───────────────────────────────────────────────────────────────────────────────
+_LOCAL_NAMES = (".localhost", ".local", ".internal", ".lan", ".home", ".home.arpa", ".intranet", ".corp")
+
+
+def scheme_reason(url: str) -> str:
+    """Why this isn't a website address ("" if it is one)."""
+    scheme = urlsplit(url).scheme.lower()
+    return "" if scheme in ("http", "https") else f"only websites (http or https) can be opened, not {scheme}: addresses"
+
+
+def _local_ip(text: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(text.split("%")[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_multicast   # loopback, private, link-local, shared, reserved…
+
+
+async def host_reason(url: str) -> str:
+    """Why this web address is on this Mac or the local network ("" if it's out on the internet).
+    Names are looked up too, so a public name that points at 127.0.0.1 is caught as well."""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return "that isn't a valid web address"
+    if parts.scheme.lower() not in ("http", "https"):
+        return ""
+    if not host:
+        return "that address has no site in it"
+    where = f"{host} is on this Mac or your local network, and the AI's browser only goes to websites"
+    if host == "localhost" or host.endswith(_LOCAL_NAMES) or _local_ip(host.strip("[]")):
+        return where
+    if "." not in host:        # a bare name like "router" (or a number standing for an IP) is local
+        return where
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None)
+    except OSError:
+        return ""              # doesn't resolve here, so the browser can't reach it either
+    return where if any(_local_ip(i[4][0]) for i in infos) else ""
+
+
+# Pages can't open new tabs (Chrome's --block-new-web-contents): a new tab would load before its checks
+# are in place. Links and forms that would open one, and window.open, go to the same tab instead, where
+# every load is checked, and where the AI is looking anyway.
+_SAME_TAB_JS = r"""
+(() => {
+  const here = (el) => { if (el && el.target && el.target !== '_self') el.target = '_self'; };
+  document.addEventListener('click', (e) => here(e.target && e.target.closest && e.target.closest('a[target],area[target]')), true);
+  document.addEventListener('submit', (e) => here(e.target), true);
+  const open = (url) => { if (url) location.assign(new URL(String(url), location.href)); return null; };
+  try { Object.defineProperty(window, 'open', { value: open, configurable: false }); } catch (e) {}
+})();
+"""
+
+
 class _Browser:
     def __init__(self) -> None:
         self.pw = None
         self.context = None
         self.pages: dict[str, object] = {}
         self.items: dict[str, dict[int, dict]] = {}
+        self.blocked: dict[int, tuple[str, str]] = {}    # id(page) -> the last address refused there, and why
+        self._jobs: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
 
     async def page(self, agent: str):
         async with self.lock:
             if self.context is None:
-                from playwright.async_api import async_playwright
-                self.pw = await async_playwright().start()
-                BROWSER_PROFILE.mkdir(parents=True, exist_ok=True)
-                self.context = await self.pw.chromium.launch_persistent_context(
-                    str(BROWSER_PROFILE), headless=False, viewport={"width": 1280, "height": 820})
-                self.context.on("close", lambda *_: self._reset())
+                await self._launch(BROWSER_PROFILE)
             page = self.pages.get(agent)
             if page is None or page.is_closed():
                 existing = [p for p in self.context.pages if p not in self.pages.values() and not p.is_closed()]
@@ -95,8 +157,50 @@ class _Browser:
                 self.pages[agent] = page
             return page
 
+    async def _launch(self, profile, headless: bool = False) -> None:
+        from playwright.async_api import async_playwright
+        self.pw = await async_playwright().start()
+        profile.mkdir(parents=True, exist_ok=True)
+        self.context = await self.pw.chromium.launch_persistent_context(
+            str(profile), headless=headless, viewport={"width": 1280, "height": 820}, args=["--block-new-web-contents"])
+        await self.context.add_init_script(_SAME_TAB_JS)
+        self.context.on("close", lambda *_: self._reset())
+        self.context.on("page", lambda p: self._spawn(self._guard(p)))
+        for p in self.context.pages:
+            await self._guard(p)
+
+    def _spawn(self, coro) -> None:
+        job = asyncio.ensure_future(coro)
+        self._jobs.add(job)
+        job.add_done_callback(self._jobs.discard)
+
+    async def _guard(self, page) -> None:
+        """Hold every page load in this tab (links, redirects, frames) until its address is checked."""
+        try:
+            cdp = await self.context.new_cdp_session(page)
+        except Exception:  # noqa: BLE001 — the tab closed already
+            return
+
+        async def check(ev: dict) -> None:
+            url = ev["request"]["url"]
+            why = await host_reason(url)
+            try:
+                if why:
+                    self.blocked[id(page)] = (url, why)
+                    await cdp.send("Fetch.failRequest", {"requestId": ev["requestId"], "errorReason": "BlockedByClient"})
+                else:
+                    await cdp.send("Fetch.continueRequest", {"requestId": ev["requestId"]})
+            except Exception:  # noqa: BLE001 — the tab went away mid-check
+                pass
+
+        cdp.on("Fetch.requestPaused", lambda ev: self._spawn(check(ev)))
+        try:
+            await cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}]})
+        except Exception:  # noqa: BLE001
+            pass
+
     def _reset(self) -> None:
-        self.context, self.pages, self.items = None, {}, {}
+        self.context, self.pages, self.items, self.blocked = None, {}, {}, {}
 
     async def close(self) -> None:
         try:
@@ -118,6 +222,13 @@ async def _snapshot(ctx: Ctx, page, note: str = "") -> Result:
         await page.wait_for_load_state("domcontentloaded", timeout=8000)
     except Exception:  # noqa: BLE001 — a slow page is still worth reading
         pass
+    why = await host_reason(page.url)
+    if why:                                   # got there some other way (a new tab opened by a link): leave
+        browser.blocked[id(page)] = (page.url, why)
+        await page.goto("about:blank")
+    refused = browser.blocked.pop(id(page), None)
+    if refused:
+        note = (f"Blocked: {refused[0][:120]} ({refused[1]}). You're still on the page below.\n" + note).strip()
     snap = await page.evaluate(_SNAPSHOT_JS, 150)
     browser.items[ctx.agent] = {it["n"]: it for it in snap["items"]}
     lines = [f"Page: {snap['title']} — {snap['url']}"]
@@ -164,8 +275,11 @@ def _item(ctx: Ctx, ref: int) -> dict:
       {"url": {"type": "string"}}, ["url"])
 async def web_open(args: dict, ctx: Ctx) -> Result:
     url = args["url"].strip()
-    if not url.lower().startswith(("http://", "https://")):
+    if "://" not in url and not url.lower().startswith(("javascript:", "data:", "about:", "view-source:")):
         url = "https://" + url
+    why = scheme_reason(url) or await host_reason(url)
+    if why:
+        raise Blocked(f"not opened: {why}. Don't look for a way around this; if the task needs it, tell your lead.")
     page = await browser.page(ctx.agent)
     await page.goto(url, wait_until="domcontentloaded", timeout=30000)
     return await _snapshot(ctx, page)

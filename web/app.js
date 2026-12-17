@@ -97,7 +97,7 @@ function handle(ev, replay) {
       if (ev.agent === lead?.name && ev.state === "idle" && live) { live.el.classList.remove("cursor"); live = null; if (voice.on) voice.endReply(); }
       return;
     case "msg": {
-      const kind = ev.kind === "delegate" ? `→ ${ev.to}` : `→ ${ev.to} (report)`;
+      const kind = { delegate: `→ ${ev.to}`, tell: `→ ${ev.to} (message)` }[ev.kind] || `→ ${ev.to} (report)`;
       teamEntry(ev.frm, kind, plain(ev.text), `#${ev.task}`);
       if (!replay) {
         map.beam(ev.frm, ev.to);
