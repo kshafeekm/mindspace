@@ -3,6 +3,13 @@
 
 const $ = (id) => document.getElementById(id);
 const map = new MindMap($("mapSvg"), $("bubbles"));
+const hud = new Hud($("map"), {
+  colorOf: (name) => (name === "You" ? "#cfd3e6" : name === "Stop" ? "#ff6b81" : colorOf(name)),
+  leadName: () => lead?.name,
+  voiceFirstAudio: () => voice.lastFirstAudio,
+});
+$("hudBtn").classList.toggle("on", hud.on);
+$("hudBtn").onclick = () => $("hudBtn").classList.toggle("on", hud.toggle());
 let team = [], ws = null, lead = null, setupDone = true, hearTeam = false, addressAs = "";
 let live = null;                 // the lead's reply being streamed into the Conversation panel
 const tasks = new Map(), approvalsOpen = new Map();
@@ -58,6 +65,7 @@ document.addEventListener("keydown", (e) => {
 
 // ── events ────────────────────────────────────────────────────────────────────
 function handle(ev, replay) {
+  hud.event(ev, replay);
   switch (ev.type) {
     case "hello": return hello(ev);
     case "team": return setTeam(ev.team);

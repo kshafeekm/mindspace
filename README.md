@@ -5,7 +5,8 @@
 - **Talk, mostly.** Speak to the lead, and it answers in its own voice. Talk over it to interrupt; say "stop" to stop everything. Typing works too.
 - **A team, not one bot.** One AI talks with you and delegates. The others each have a purpose you give them in setup: one operates the Mac, one researches the web, one keeps you organised, or anything you describe.
 - **It really uses the computer.** Apps through macOS accessibility (buttons, menus, fields, shortcuts), its own browser (Chromium via Playwright), files through Spotlight, and Calendar/Reminders through EventKit, plus Notes and Mail drafts.
-- **You watch it think.** A 2D map of the mind: the lead in the middle and its team in orbit. Messages fly between them as beams of light, and every tool call, screenshot and report shows in the side panel.
+- **You watch it think.** A 2D map of the mind: the lead in the middle and its team in orbit. Each AI is drawn live as a glowing cloud of fine grains with neurons firing inside it, in its own colour: calm when idle, folding as it thinks, locked into spinning rings while it uses a tool, rippling with its voice, amber when it needs your OK. Messages fly between them as beams of light over a field of drifting particles, and every tool call, screenshot and report shows in the side panel.
+- **You see what it costs.** A HUD around the map shows the Mac's CPU, GPU and memory live (every core, heat, memory pressure, network), which models are loaded and how much memory each holds, how fast replies are generated, how full each AI's context is, and a live feed of what the team is doing. The HUD button hides it.
 - **Any brain.** Runs on a local model through Ollama by default; or add API keys for Claude, OpenAI, OpenRouter or any OpenAI-compatible service. Each AI can use a different model.
 - **Local and careful.** It listens on 127.0.0.1 only. API keys live in the macOS Keychain. Risky actions wait for your OK, and the most dangerous ones are blocked outright.
 
@@ -95,8 +96,9 @@ mindspace/
   llm/       one message format; adapters for Ollama, OpenAI-compatible and Anthropic
   tools/     safety, registry, mac (accessibility, input, screenshots), browser, files, organizer, shell
   voice/     listening, speaking, voice design
+  system.py  live readings for the HUD (CPU, GPU, memory, heat, loaded models)
   main.py    the server
-web/         the workspace: mind map, panels, voice, setup (plain JS, no build step)
+web/         the workspace: mind map, live WebGL orbs, panels, voice, setup (plain JS, no build step)
 macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mindspace itself
 ```
 

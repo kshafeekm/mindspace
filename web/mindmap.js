@@ -24,6 +24,15 @@ class MindMap {
     this.svg = svg; this.layer = layer;
     this.team = []; this.nodes = new Map(); this.bubbles = new Map(); this.states = new Map();
     this.levelOf = new Map();
+    // The orbs themselves are drawn by WebGL on a canvas under the map's lines and labels (orbs.js).
+    const canvas = document.createElement("canvas");
+    canvas.className = "orbs";
+    svg.parentElement.insertBefore(canvas, svg);
+    this.gl = typeof OrbField === "function" ? OrbField.create(canvas) : null;
+    if (this.gl) {
+      svg.classList.add("gl");
+      this.gl.onLost = () => { svg.classList.remove("gl"); canvas.remove(); this.gl = null; };
+    } else canvas.remove();
     new ResizeObserver(() => this.draw()).observe(svg.parentElement);
     this.loop();
   }
@@ -46,10 +55,10 @@ class MindMap {
     const f2 = el("filter", { id: "spark", x: "-200%", y: "-200%", width: "500%", height: "500%" }, defs);
     el("feGaussianBlur", { stdDeviation: "3" }, f2);
 
-    // stars
+    // stars (with WebGL, the canvas draws a moving field of dust instead)
     const stars = el("g", {}, this.svg);
     const rnd = mulberry(7);
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < (this.gl ? 0 : 110); i++) {
       const s = el("circle", { class: "star", cx: rnd() * W, cy: rnd() * H, r: rnd() * 1.1 + 0.2, opacity: rnd() * 0.5 + 0.08 }, stars);
       if (i % 7 === 0) s.innerHTML = `<animate attributeName="opacity" values=".05;.7;.05" dur="${3 + rnd() * 5}s" begin="${rnd() * 5}s" repeatCount="indefinite"/>`;
     }
@@ -59,7 +68,7 @@ class MindMap {
     const specs = this.team.filter((m) => m !== lead);
     const cx = W / 2, cy = H * 0.45;
     const R = Math.min(W * 0.36, H * 0.33);
-    const leadR = Math.max(38, Math.min(60, R * 0.24)), specR = leadR * 0.72;
+    const leadR = Math.max(42, Math.min(80, R * 0.3)), specR = leadR * 0.7;
     el("circle", { class: "orbit", cx, cy, r: R }, this.svg);
     el("circle", { class: "orbit", cx, cy, r: R * 0.55, opacity: 0.6 }, this.svg);
 
@@ -68,7 +77,7 @@ class MindMap {
       const a = (-90 + i * (360 / Math.max(n, 1)) + offset) * Math.PI / 180;
       return { m, x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), r: specR };
     });
-    const you = { m: { id: "__you", name: "You", color: "#cfd3e6" }, x: cx, y: Math.min(H - 54, cy + R * 1.08), r: 22, user: true };
+    const you = { m: { id: "__you", name: "You", color: "#cfd3e6" }, x: cx, y: Math.min(H - 56, cy + R * 1.08), r: Math.max(22, leadR * 0.42), user: true };
 
     this.linksG = el("g", {}, this.svg);
     this.beamsG = el("g", {}, this.svg);
@@ -76,12 +85,16 @@ class MindMap {
     const leadSpot = { m: lead, x: cx, y: cy, r: leadR, lead: true };
     for (const s of [...spots, you]) this.addLink(leadSpot, s);
     for (const s of [leadSpot, ...spots, you]) this.addOrb(orbsG, defs, s);
+    this.gl?.setOrbs([leadSpot, ...spots, you].map((s) => ({ key: this.key(s.m.name), x: s.x, y: s.y, r: s.r,
+      color: s.m.color || "#7aa2ff", user: !!s.user, lead: !!s.lead })));
     for (const [k, st] of this.states) this.applyState(k, st.state, st.detail);
     for (const k of this.bubbles.keys()) this.placeBubble(k);
   }
 
-  addLink(a, b) {
-    const line = el("line", { class: "link", x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: "#ffffff1c" }, this.linksG);
+  addLink(a, b) {   // from edge to edge, so the lines don't cross the orbs
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    const pa = a.r * 1.3, pb = b.r * 1.3;
+    const line = el("line", { class: "link", x1: a.x + ux * pa, y1: a.y + uy * pa, x2: b.x - ux * pb, y2: b.y - uy * pb, stroke: "#ffffff1c" }, this.linksG);
     b.link = line;
   }
 
@@ -96,6 +109,16 @@ class MindMap {
     const g = el("g", { class: `orb idle${s.lead ? " lead" : ""}${s.user ? " user" : ""}`, transform: `translate(${s.x},${s.y})` }, parent);
     el("title", {}, g).textContent = s.user ? "You" : `${m.name}: ${m.purpose || ""}`;
     const halo = el("circle", { class: "halo", r: s.r * 1.25, fill: color, opacity: s.user ? 0.12 : 0.28, filter: "url(#blur)" }, g);
+    if (s.lead) {   // a slowly turning reticle around the lead, with tick marks
+      const ret = el("g", { class: "reticle" }, g);
+      el("circle", { class: "r1", r: s.r * 1.5 }, ret);
+      el("circle", { class: "r2", r: s.r * 1.68 }, ret);
+      const ticks = el("g", { class: "r3" }, ret);
+      for (let i = 0; i < 48; i++) {
+        const a = (i / 48) * Math.PI * 2, r1 = s.r * 1.78, r2 = r1 + (i % 6 === 0 ? 7 : 3);
+        el("line", { x1: Math.cos(a) * r1, y1: Math.sin(a) * r1, x2: Math.cos(a) * r2, y2: Math.sin(a) * r2 }, ticks);
+      }
+    }
     const core = el("g", { class: "core" }, g);
     el("circle", { class: "body", r: s.r, fill: `url(#${gid})` }, core);
     el("circle", { r: s.r, fill: "none", stroke: shade(color, 0.3), "stroke-opacity": 0.35, "stroke-width": 1 }, core);
@@ -116,6 +139,7 @@ class MindMap {
     if (!n) return;
     n.g.classList.remove("idle", "thinking", "acting", "speaking", "waiting");
     n.g.classList.add(state in STATE_WORDS ? state : "idle");
+    this.gl?.setState(k, state);
     let words = detail || STATE_WORDS[state] || "";
     if (words.length > 38) words = words.slice(0, 37) + "…";
     n.status.textContent = words;
@@ -123,6 +147,7 @@ class MindMap {
 
   /** Audio level for whoever is speaking right now (0..1); makes their halo pulse with the voice. */
   level(name, v) {
+    this.gl?.level(this.key(name), v);
     for (const [k, n] of this.nodes) {
       const target = k === this.key(name) ? v : 0;
       const cur = this.levelOf.get(k) || 0;
@@ -157,6 +182,7 @@ class MindMap {
   }
 
   ping(n, color) {
+    this.gl?.flash(this.key(n.m.name));
     const r = el("circle", { cx: n.x, cy: n.y, r: n.r, fill: "none", stroke: color, "stroke-width": 2, opacity: 0.8 }, this.beamsG);
     r.innerHTML = `<animate attributeName="r" from="${n.r}" to="${n.r * 1.7}" dur=".7s" fill="freeze"/><animate attributeName="opacity" from=".8" to="0" dur=".7s" fill="freeze"/>`;
     setTimeout(() => r.remove(), 800);

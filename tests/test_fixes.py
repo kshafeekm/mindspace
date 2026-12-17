@@ -17,6 +17,8 @@ def test_background_speech_in_another_script_is_ignored():
     assert noise_reason("Tell me about Thiruvananthapuram, the capital", "en") == ""
     assert noise_reason("[music]", "en") == "no words" and noise_reason("(silence)", "") == "no words"
     assert noise_reason("근데 요즘은", "") == ""          # no language set: accept anything
+    echo = "Follow these specific instructions for formatting the answer:Only output the transcription, with no newlines."
+    assert noise_reason(echo, "en") == noise_reason(echo, "") == "the speech model's own instructions"
 
 
 def _history(n_tools=4, size=5000):

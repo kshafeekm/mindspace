@@ -352,10 +352,15 @@ _LATIN_LANGS = {"en", "fr", "de", "es", "it", "pt", "nl", "sv", "da", "no", "nb"
                 "tr", "id", "ms", "vi", "sw", "ga", "cy", "is", "et", "lv", "lt", "sk", "sl", "hr", "tl"}
 
 
+_ECHO = re.compile(r"only output the transcription|specific instructions for formatting the answer", re.I)
+
+
 def noise_reason(text: str, lang: str = "") -> str:
     """Why a transcript looks like background sound rather than you ("" if it looks like you).
     The speech model writes down whatever it hears, in whatever language, so a TV or people talking
     nearby come through as text. Each such line would otherwise reach the lead and cut it off."""
+    if _ECHO.search(text):   # on near-silence the speech model can write back its own instructions
+        return "the speech model's own instructions"
     bare = re.sub(r"[\[(*][^\])*]*[\])*]", " ", text)          # [music], (noise), *silence*
     letters = [ch for ch in bare if ch.isalpha()]
     if not letters:

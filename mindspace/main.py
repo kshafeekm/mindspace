@@ -27,6 +27,7 @@ from .agents.runtime import mind
 from .agents.team import COLORS, SUGGESTED, Profile, Team, slug
 from .config import HOST, PORT, SHOTS_DIR, WEB_DIR, settings
 from .events import bus
+from .system import monitor
 from .tools import registry
 from .tools.safety import approvals
 from .voice import engine as voice
@@ -36,6 +37,7 @@ from .voice import engine as voice
 async def lifespan(app: FastAPI):
     mind.start()
     yield
+    monitor.stop()
     from .tools.browser import browser
     await browser.close()
     await asyncio.to_thread(voice.gust.stop)
@@ -104,6 +106,12 @@ def _public_settings() -> dict:
     for pid, conf in s["providers"].items():
         conf["has_key"] = conf["kind"] == "ollama" or secrets.has_key(pid)
     return s
+
+
+@app.get("/api/system")
+async def system():
+    """Live readings for the HUD: CPU, GPU, memory, heat, network, loaded models, voice."""
+    return {**await monitor.snapshot(), "voice": voice.gust.state}
 
 
 @app.get("/api/settings")

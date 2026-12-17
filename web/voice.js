@@ -296,15 +296,17 @@ class VoiceMode {
         const item = this.queue.shift();
         this.current = item.agent;
         this.ttsAbort = new AbortController();
+        this.askedAt = performance.now();
         const r = await fetch("/api/voice/speak", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: item.text, agent: item.agent || "" }), signal: this.ttsAbort.signal });
         if (!r.ok) { let msg = `${r.status}`; try { msg = (await r.json()).detail || msg; } catch {} throw new Error(msg); }
         const reader = r.body.getReader();
-        let odd = null;
+        let odd = null, first = true;
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
           if (epoch !== this.epoch) { reader.cancel().catch(() => {}); break; }
+          if (first) { first = false; this.lastFirstAudio = Math.round(performance.now() - this.askedAt); }
           let bytes = value;
           if (odd) { bytes = new Uint8Array(odd.length + value.length); bytes.set(odd); bytes.set(value, odd.length); odd = null; }
           if (bytes.length % 2) { odd = bytes.slice(-1); bytes = bytes.subarray(0, bytes.length - 1); }
