@@ -1,4 +1,4 @@
-// Draws the Mindspace Browser icon: a glowing grain-cloud orb with a neuron web inside and an orbit
+// Draws the Mindspace icon (Mindspace.app and Mindspace Browser): a glowing grain-cloud orb with a neuron web inside and an orbit
 // ring, on the usual macOS rounded square. Run:  swift make-icon.swift icon.png  (1024 × 1024)
 import AppKit
 

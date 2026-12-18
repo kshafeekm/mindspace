@@ -8,6 +8,8 @@
 	<string>Mindspace</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.mindspace</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>Mindspace</string>
 	<key>CFBundlePackageType</key>

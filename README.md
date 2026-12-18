@@ -100,7 +100,8 @@ mindspace/
   main.py    the server
 web/         the workspace: mind map, live WebGL orbs, panels, voice, setup (plain JS, no build step)
 macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mindspace itself;
-             browser/: Mindspace Browser's icon (make-icon.swift draws it), colour theme and start page
+             icon.icns: the orb icon both apps use (make-icon.swift draws it)
+             browser/: Mindspace Browser's colour theme and start page
 ```
 
 ## Safety
