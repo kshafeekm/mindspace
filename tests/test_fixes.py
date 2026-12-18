@@ -194,3 +194,16 @@ def test_the_browser_refuses_this_mac_and_the_local_network():
                 "javascript:alert(1)", "view-source:https://example.com", "data:text/html,hi"]:
         assert scheme_reason(url), url
     assert scheme_reason("https://www.linkedin.com/feed/") == ""
+
+
+# ── search engines: real addresses, and telling a refusal from no results ─────────────────────
+
+def test_search_result_addresses_and_refusals():
+    from mindspace.tools.browser import refused, result_url
+    assert result_url("https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&rut=x") == "https://example.com/a?b=1"
+    assert result_url("https://www.bing.com/ck/a?!&&p=x&u=a1aHR0cHM6Ly9lbi53aWtpcGVkaWEub3JnL3dpa2kvS29jaGk&ntb=1") == \
+        "https://en.wikipedia.org/wiki/Kochi"
+    assert result_url("https://search.brave.com/go/v1#AbC") == "https://search.brave.com/go/v1#AbC"   # only a browser can follow it
+    assert refused(202, "") and refused(429, "") and refused(200, "If this error persists, email us. Error getting results")
+    assert refused(200, "Please complete the CAPTCHA to continue")
+    assert not refused(200, "No results found for your search.")
