@@ -19,7 +19,7 @@ from ApplicationServices import AXUIElementCopyAttributeValue, AXUIElementCreate
 
 from . import mac_ax, mac_input, mac_screen
 from .registry import Ctx, Result, tool
-from .safety import RISKY_KEYS, Blocked, check_path, classify_label, return_risk
+from .safety import RISKY_KEYS, Blocked, check_path, classify_label, is_mindspace_url, is_mindspace_window, return_risk
 
 _snaps: dict[str, mac_ax.Snapshot] = {}   # each AI's latest look, so element numbers mean something
 
@@ -28,6 +28,9 @@ async def _look(ctx: Ctx, app=None, settle: float = 0.0) -> mac_ax.Snapshot:
     if settle:
         await asyncio.sleep(settle)
     snap = await asyncio.to_thread(mac_ax.observe, app)
+    if is_mindspace_window(snap.app_name, snap.window_title):
+        _snaps.pop(ctx.agent, None)
+        raise Blocked("The window in front is Mindspace itself, which the AIs don't operate. Open the app you need with open_app.")
     _snaps[ctx.agent] = snap
     return snap
 
@@ -50,7 +53,10 @@ def _app_of(ctx: Ctx):
 
 async def _bring_front(app) -> None:
     """Keystrokes go to whichever app is in front. Make sure that's the app this AI is working in,
-    so a click elsewhere (by you, or a notification) can't send its typing into the wrong window."""
+    so a click elsewhere (by you, or a notification) can't send its typing into the wrong window,
+    and that the window isn't Mindspace itself (say you switched that browser's tab to it)."""
+    if app is not None and is_mindspace_window(app.localizedName() or "", await asyncio.to_thread(mac_ax.window_title, app)):
+        raise Blocked("That window is showing Mindspace itself, which the AIs don't operate. Nothing was typed.")
     if app is None or await asyncio.to_thread(mac_ax.is_front, app):
         return
     await asyncio.to_thread(mac_ax.activate, app)
@@ -284,6 +290,8 @@ async def apps(args: dict, ctx: Ctx) -> Result:
 @tool("open_url", "mac", "Open a web address in the user's default browser.", {"url": {"type": "string"}}, ["url"])
 async def open_url(args: dict, ctx: Ctx) -> Result:
     url = args["url"].strip()
+    if is_mindspace_url(url):
+        raise Blocked("That's Mindspace's own address. The AIs don't open or operate Mindspace itself.")
     if not re.match(r"^https?://", url, re.I):
         if re.match(r"^[\w.-]+\.[a-z]{2,}(/|$)", url, re.I):
             url = "https://" + url

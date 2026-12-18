@@ -144,6 +144,13 @@ def is_front(app: NSRunningApplication) -> bool:
     return bool(_attr(AXUIElementCreateApplication(app.processIdentifier()), "AXFrontmost"))
 
 
+def window_title(app: NSRunningApplication) -> str:
+    """The title of the app's focused (or first) window, asked live."""
+    root = AXUIElementCreateApplication(app.processIdentifier())
+    window = _attr(root, "AXFocusedWindow") or (_attr(root, "AXWindows") or [None])[0]
+    return str(_attr(window, "AXTitle") or "") if window is not None else ""
+
+
 def activate(app: NSRunningApplication) -> None:
     """Bring an app to the front. Since macOS 14 a background process's activate requests are usually
     ignored; setting AXFrontmost through accessibility works."""

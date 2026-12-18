@@ -54,7 +54,7 @@ DEFAULTS: dict = {
         "countdown_seconds": 3,   # pause before an approved-in-advance risky action, so you can stop it
         "approval_timeout": 300,  # an unanswered approval is a no
         # What happens for each kind of risky action: "ask" (default), "auto" (countdown only) or "block".
-        "policy": {"send": "ask", "delete": "ask", "purchase": "ask", "publish": "ask", "submit": "ask",
+        "policy": {"send": "ask", "delete": "ask", "purchase": "ask", "publish": "ask", "submit": "ask", "social": "ask",
                    "shell": "ask", "script": "ask", "settings": "ask", "account": "ask", "open": "ask"},
     },
 }

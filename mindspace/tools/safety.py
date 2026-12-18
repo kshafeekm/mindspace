@@ -15,8 +15,9 @@ import asyncio
 import itertools
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
-from ..config import settings
+from ..config import DATA_DIR, PORT, ROOT, settings
 from ..events import bus
 
 
@@ -32,6 +33,7 @@ class Denied(Exception):
 _LABELS = [
     ("purchase", r"\b(buy|purchase|pay|checkout|check out|place (your )?order|order now|subscribe|donate|add payment|confirm (payment|purchase|order)|book now|reserve)\b"),
     ("delete", r"\b(delete|remove|erase|trash|discard|empty (the )?trash|wipe|uninstall|unsubscribe|deactivate|close account)\b"),
+    ("social", r"^\s*(connect|follow|unfollow|like|unlike|endorse|react|repost|retweet)\b|\binvite\b.{0,60}\bto connect\b"),
     ("send", r"\b(send|send now|forward|share|invite|post comment|tweet)\b"),
     ("publish", r"\b(post|publish|upload|go live|make public|deploy|release|submit for review)\b"),
     ("account", r"\b(sign in|log in|login|sign up|register|create account|sign out|log out|change password|reset password|two-factor|2fa|verify|authorize|allow access|grant|accept( all)?|agree)\b"),
@@ -77,12 +79,20 @@ _SHELL_BLOCK = [r"\bsudo\b", r"\bsu\s", r"\brm\s+(-\w*\s+)*-\w*[rR]\w*\s+(/|~|\$
                 r"\btmutil\s+(delete|disable)", r"\bkillall\b", r"\bpkill\b", r"\bfdesetup\b", r"\bspctl\s+--master-disable",
                 r"\bdscl\b", r"\bsysadminctl\b", r"\bpasswd\b", r"\bcrontab\s+-r", r">\s*/dev/disk", r"\bosascript\b"]
 _SHELL_BLOCK_RES = [re.compile(rx) for rx in _SHELL_BLOCK]
+# Mindspace itself: its folder (settings, permissions, team, the AI browser's saved logins) and its own
+# address. An AI that could change these could hand itself more power.
+_SELF_SHELL = re.compile("|".join([
+    re.escape(str(ROOT)), re.escape(str(ROOT).replace(" ", "\\ ")), re.escape(str(DATA_DIR)),
+    r"browser-profile", r"\baccounts\.json\b", r"\bteam\.json\b", r"mindspace/data\b", r"mindspace/mindspace/",
+    rf"(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0):{PORT}\b"]), re.I)
 
 
 def check_shell(cmd: str) -> None:
     for rx in _SHELL_BLOCK_RES:
         if rx.search(cmd):
             raise Blocked(f"That shell command is never allowed here (matched {rx.pattern!r}).")
+    if _SELF_SHELL.search(cmd):
+        raise Blocked("That command touches Mindspace itself (its settings, permissions or saved logins). The AIs can't.")
 
 
 # Paths no AI reads or writes: credentials and keys.
@@ -92,9 +102,40 @@ _SECRET_PATHS = re.compile(r"(/\.ssh/|/\.gnupg/|/\.aws/|/\.config/gcloud|/\.kube
                            r"/Library/Messages/|/Library/Mail/|mindspace/data/settings\.json)", re.I)
 
 
+_SELF_DIRS = {ROOT.resolve(), DATA_DIR.resolve()}
+
+
+def inside_mindspace(path: str) -> bool:
+    try:
+        p = Path(path).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return any(p == d or d in p.parents for d in _SELF_DIRS)
+
+
 def check_path(path: str) -> None:
     if _SECRET_PATHS.search(path):
         raise Blocked("That file holds credentials or private data, so the AIs can't touch it.")
+    if inside_mindspace(path):
+        raise Blocked("That's Mindspace's own folder (its settings, permissions and saved logins). The AIs can't read or change it.")
+
+
+# Browsers, and the title of Mindspace's own page in them: the AIs don't operate Mindspace itself.
+BROWSER_APPS = {"google chrome", "safari", "arc", "firefox", "brave browser", "microsoft edge", "chromium", "opera",
+                "vivaldi", "orion", "google chrome for testing", "zen browser", "dia", "mindspace"}
+
+
+def is_mindspace_window(app_name: str, title: str) -> bool:
+    return (app_name or "").lower().removesuffix(".app") in BROWSER_APPS and (title or "").strip().lower().startswith("mindspace")
+
+
+def is_mindspace_url(url: str) -> bool:
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url if "://" in url else "http://" + url)
+        return (parts.hostname or "") in ("127.0.0.1", "localhost", "::1", "0.0.0.0") and (parts.port or 80) == PORT
+    except ValueError:
+        return False
 
 
 # ── approvals ─────────────────────────────────────────────────────────────────────────────

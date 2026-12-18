@@ -1,5 +1,5 @@
 /* Mindspace — first-run setup, and the same pages as Settings later.
-   Brain (which model), Team (what each AI is for), Voice, Permissions, Safety. */
+   Brain (which model), Team (what each AI is for), Voice, Permissions, Safety, Accounts. */
 "use strict";
 
 // ── small helpers, shared with app.js ────────────────────────────────────────
@@ -52,6 +52,7 @@ const SAMPLE_LINE = "Of course. I've checked your calendar and everything is set
 const POLICY_INFO = {
   send: ["Sending", "emails, messages, invites"], delete: ["Deleting", "files to the Trash, messages, overwriting files"],
   purchase: ["Buying", "checkout, orders, payments"], publish: ["Posting", "publishing anything public"],
+  social: ["Connecting and following", "connection requests, follows, likes, reactions"],
   submit: ["Submitting forms", "web forms and confirmations (searches are never asked)"],
   account: ["Accounts", "signing in, accepting terms, granting access"], shell: ["Terminal commands", "every command the shell skill runs"],
   script: ["Scripts", "AppleScript that changes things"], settings: ["System settings", "changing how the Mac is set up"],
@@ -59,13 +60,20 @@ const POLICY_INFO = {
 };
 
 const Setup = {
-  steps: [["brain", "Brain"], ["team", "Your team"], ["voice", "Voice"], ["permissions", "Permissions"], ["safety", "Safety"]],
+  steps: [["brain", "Brain"], ["team", "Your team"], ["voice", "Voice"], ["permissions", "Permissions"], ["safety", "Safety"], ["accounts", "Accounts"]],
 
   async open(mode = "wizard", step = "brain") {
     this.mode = mode;
-    const [settings, teamInfo, perms, vstatus] = await Promise.all([
-      api("/api/settings"), api("/api/team"), api("/api/permissions"), api("/api/voice/status")]);
-    this.s = settings; this.info = teamInfo; this.perms = perms; this.vstatus = vstatus;
+    const [settings, teamInfo, perms, vstatus, acc] = await Promise.all([
+      api("/api/settings"), api("/api/team"), api("/api/permissions"), api("/api/voice/status"), api("/api/accounts").catch(() => null)]);
+    this.s = settings; this.info = teamInfo; this.perms = perms; this.vstatus = vstatus; this.acc = acc;
+    if (!this.focusHooked) {        // back from signing in, in Edyth's window: show the new state
+      this.focusHooked = true;
+      window.addEventListener("focus", () => {
+        const typing = document.activeElement?.matches?.("#overlay input, #overlay select");
+        if (!document.getElementById("overlay").hidden && this.step === "accounts" && !typing) this.reloadAccounts();
+      });
+    }
     this.team = structuredClone(teamInfo.team);
     this.models = {}; this.sayVoices = null;
     await this.loadModels(settings.default_model.provider);
@@ -373,6 +381,85 @@ const Setup = {
       ok ? h("span", { class: "ok-text", text: "On" }) : h("button", { class: "small", text: "Open System Settings", onclick: () => api("/api/permissions/open", "POST", { kind }) })));
     b.append(h("p", { class: "lede" }, "Calendar, Reminders, Notes and Mail ask the first time Fryday uses them. Your microphone is asked for by the browser when you switch voice on."),
       h("div", {}, h("button", { class: "small", text: "Check again", onclick: async () => { this.perms = await api("/api/permissions"); this.render(); } })));
+  },
+
+  async reloadAccounts() {
+    try { this.acc = await api("/api/accounts"); } catch (e) { toast(e.message, "error"); }
+    if (this.step === "accounts") this.render();
+  },
+
+  async accountAction(path, domain, done) {
+    try { const r = await api(`/api/accounts/${path}`, "POST", { domain }); if (done) toast(done(r)); }
+    catch (e) { toast(e.message, "error"); }
+    await this.reloadAccounts();
+  },
+
+  page_accounts(b) {
+    const a = this.acc;
+    if (!a) { b.append(h("p", { class: "lede", text: "Couldn't load the accounts list. Is Mindspace running?" })); return; }
+    const editor = this.team.find((m) => m.skills.includes("browser"))?.name || "the web teammate";
+    const save = async () => {
+      try { const r = await api("/api/accounts", "PUT", { mode: a.mode, sites: a.sites }); a.mode = r.mode; a.sites = r.sites; }
+      catch (e) { toast(e.message, "error"); }
+    };
+    b.append(h("p", { class: "lede" }, `Websites ${editor} can use signed in as you. `, h("b", { text: "You sign in yourself" }),
+      `, in ${editor}'s browser window: Mindspace doesn't read or store your password, and the AIs never type one. The browser remembers the login on this Mac (in data/browser-profile). Changes here save straight away.`));
+
+    b.append(h("div", { class: "modes" }, [
+      ["open", "Open web", `${editor} can read any public website. Your signed-in sites follow their rules below.`],
+      ["strict", "Only these sites", `${editor} can only open the sites listed here, and web search is off.`],
+    ].map(([k, t, d]) => h("label", { class: `mode ${a.mode === k ? "on" : ""}` },
+      h("input", { type: "radio", name: "bmode", checked: a.mode === k, onchange: async () => { a.mode = k; await save(); this.render(); } }),
+      h("span", {}, h("b", { text: t }), h("small", { text: d }))))));
+
+    const inp = h("input", { placeholder: "A website, e.g. linkedin.com", value: this.accDraft || "",
+      oninput: (e) => { this.accDraft = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") add.click(); } });
+    const add = h("button", { class: "primary", text: "Add and sign in", onclick: async () => {
+      if (!inp.value.trim()) { inp.focus(); return; }
+      await this.accountAction("signin", inp.value, (r) => { this.accDraft = ""; return `Sign in to ${r.domain} in ${editor}'s browser window, then come back here.`; });
+    } });
+    b.append(h("div", { class: "inline" }, inp, add));
+
+    for (const d of a.others || []) b.append(h("div", { class: "perm" },
+      h("span", { class: "ico no", text: "!" }),
+      h("div", { class: "tx" }, h("b", { text: d }), h("small", { text: `${editor}'s browser is signed in here but it isn't listed, so only Settings → Safety applies. Add it to choose what ${editor} may do, or sign out.` })),
+      h("button", { class: "small", text: "Add", onclick: async () => { a.sites.push({ domain: d, level: "custom", perms: {} }); await save(); this.reloadAccounts(); } }),
+      h("button", { class: "small ghost", text: "Sign out", onclick: () => this.accountAction("signout", d, () => `Signed out of ${d}.`) })));
+
+    if (!a.sites.length) b.append(h("p", { class: "dim", text: "No sites yet. Add one above to sign in." }));
+    for (const s of a.sites) b.append(this.siteCard(s, a, save, editor));
+
+    b.append(h("div", { class: "inline" }, h("button", { class: "small", text: "Check sign-ins again", onclick: () => this.reloadAccounts() })),
+      h("p", { class: "lede" }, h("b", { text: "How the rules work: " }),
+        `${editor}'s clicks are recognised by their wording (Send, Post, Connect, Delete…), and the site's rule applies. A button with unusual wording can pass as a plain click, so for a site you only want read, choose Read only: there, only links, tabs and the site's search work. Settings → Safety still wins wherever it says Never.`));
+  },
+
+  siteCard(s, a, save, editor) {
+    const st = (a.status || {})[s.domain] || { text: "", signed_in: null };
+    const dot = st.signed_in === true ? "ok" : st.signed_in === false ? "no" : "maybe";
+    const card = h("div", { class: "card site" });
+    card.append(h("div", { class: "card-head" },
+      h("span", { class: `sdot ${dot}` }),
+      h("div", { class: "grow" }, h("b", { text: s.domain }), h("div", { class: "dim", style: "font-size:12.5px", text: st.text })),
+      h("button", { class: "small", text: st.signed_in ? "Open" : "Sign in", onclick: () => this.accountAction("signin", s.domain,
+        () => st.signed_in ? `${s.domain} is open in ${editor}'s browser.` : `Sign in to ${s.domain} in ${editor}'s browser window, then come back here.`) }),
+      h("button", { class: "small ghost", text: "Sign out", onclick: () => this.accountAction("signout", s.domain, () => `Signed out of ${s.domain}.`) }),
+      h("button", { class: "small ghost", text: "Remove", title: "Sign out and take it off the list", onclick: () => this.accountAction("remove", s.domain, () => `Removed ${s.domain} and signed out.`) })));
+    card.append(h("div", { class: "seg" }, [["custom", "Choose per action"], ["read_only", "Read only"]].map(([k, t]) =>
+      h("button", { class: s.level === k ? "on" : "", text: t, onclick: async () => { s.level = k; await save(); this.render(); } }))));
+    if (s.level === "read_only") {
+      card.append(h("p", { class: "dim", style: "margin:0", text: `${editor} can read, follow links and use the site's own search. Nothing else: no buttons, typing, likes, messages or posts.` }));
+      return card;
+    }
+    const grid = h("div", { class: "policy" });
+    for (const [k, name, what] of a.actions) {
+      grid.append(h("div", {}, h("b", { text: name }), h("div", { class: "dim", text: what, style: "font-size:12.5px" })));
+      grid.append(k === "read" ? h("span", { class: "ok-text", text: "Always" }) :
+        h("select", { onchange: async (e) => { s.perms[k] = e.target.value; await save(); } },
+          [["allow", "Allow"], ["ask", "Ask me"], ["never", "Never"]].map(([v, t]) => h("option", { value: v, text: t, selected: s.perms[k] === v }))));
+    }
+    card.append(grid);
+    return card;
   },
 
   page_safety(b) {

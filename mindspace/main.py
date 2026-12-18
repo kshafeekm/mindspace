@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import llm, secrets
+from . import accounts, llm, secrets
 from .agents.runtime import mind
 from .agents.team import COLORS, SUGGESTED, Profile, Team, slug
 from .config import HOST, PORT, SHOTS_DIR, WEB_DIR, settings
@@ -269,6 +269,78 @@ async def permissions():
 
 class PermBody(BaseModel):
     kind: str
+
+
+# ── Accounts: the websites Edyth is signed in to, and what she may do there ─────────────────────
+class AccountsBody(BaseModel):
+    mode: str = "open"
+    sites: list[dict] = []
+
+
+class SiteBody(BaseModel):
+    domain: str
+
+
+def _domain(text: str) -> str:
+    try:
+        return accounts.normalize(text)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.get("/api/accounts")
+async def accounts_get():
+    from .tools import browser as web
+    data = accounts.load()
+    try:
+        status = await web.login_status([s["domain"] for s in data["sites"]])
+    except Exception:  # noqa: BLE001 — the profile is busy or missing: show the list anyway
+        status = {"sites": {}, "others": []}
+    return {**data, "status": status["sites"], "others": status["others"],
+            "actions": [[k, name, what] for k, name, what, _ in accounts.ACTIONS]}
+
+
+@app.put("/api/accounts")
+async def accounts_put(body: AccountsBody):
+    try:
+        return accounts.save(body.model_dump())
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.post("/api/accounts/signin")
+async def accounts_signin(body: SiteBody):
+    """List the site (if it isn't yet) and open its sign-in page in Edyth's browser, for you to sign in."""
+    from .tools import browser as web
+    d = _domain(body.domain)
+    data = accounts.load()
+    if accounts.site_for(f"https://{d}/", data) is None:
+        data["sites"].append({"domain": d})
+        accounts.save(data)
+    url = accounts.LOGIN_PAGES.get(d, f"https://{d}/")
+    if why := await web.host_reason(url):
+        raise HTTPException(400, why)
+    await web.show_for_user(url)
+    return {"domain": d, "url": url}
+
+
+@app.post("/api/accounts/signout")
+async def accounts_signout(body: SiteBody):
+    from .tools import browser as web
+    d = _domain(body.domain)
+    await web.sign_out(d)
+    return {"domain": d}
+
+
+@app.post("/api/accounts/remove")
+async def accounts_remove(body: SiteBody):
+    """Sign out and take the site off the list (a login left behind would otherwise go unlisted)."""
+    from .tools import browser as web
+    d = _domain(body.domain)
+    await web.sign_out(d)
+    data = accounts.load()
+    data["sites"] = [s for s in data["sites"] if s["domain"] != d]
+    return accounts.save(data)
 
 
 @app.post("/api/permissions/open")
