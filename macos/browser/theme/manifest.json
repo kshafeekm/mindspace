@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Mindspace",
+  "version": "1.0",
+  "description": "Mindspace's colours for its browser.",
+  "theme": {
+    "colors": {
+      "frame": [10, 9, 24],
+      "frame_inactive": [8, 8, 18],
+      "frame_incognito": [10, 9, 24],
+      "toolbar": [21, 18, 44],
+      "tab_text": [232, 230, 244],
+      "tab_background_text": [141, 138, 168],
+      "tab_background_text_inactive": [110, 108, 135],
+      "bookmark_text": [207, 200, 240],
+      "toolbar_text": [232, 230, 244],
+      "toolbar_button_icon": [185, 168, 255],
+      "omnibox_background": [12, 11, 28],
+      "omnibox_text": [232, 230, 244],
+      "ntp_background": [6, 6, 12],
+      "ntp_text": [232, 230, 244],
+      "ntp_link": [185, 168, 255],
+      "background_tab": [14, 12, 32],
+      "button_background": [0, 0, 0, 0]
+    },
+    "properties": { "ntp_background_alignment": "center" }
+  }
+}

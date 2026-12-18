@@ -4,7 +4,7 @@
 
 - **Talk, mostly.** Speak to the lead, and it answers in its own voice. Talk over it to interrupt; say "stop" to stop everything. Typing works too.
 - **A team, not one bot.** One AI talks with you and delegates. The others each have a purpose you give them in setup: one operates the Mac, one researches the web, one keeps you organised, or anything you describe.
-- **It really uses the computer.** Apps through macOS accessibility (buttons, menus, fields, shortcuts), its own browser (Chromium via Playwright), files through Spotlight, and Calendar/Reminders through EventKit, plus Notes and Mail drafts.
+- **It really uses the computer.** Apps through macOS accessibility (buttons, menus, fields, shortcuts), its own browser, **Mindspace Browser** (Chromium via Playwright, with its own name, icon and colours), files through Spotlight, and Calendar/Reminders through EventKit, plus Notes and Mail drafts.
 - **You watch it think.** A 2D map of the mind: the lead in the middle and its team in orbit. Each AI is drawn live as a glowing cloud of fine grains with neurons firing inside it, in its own colour: calm when idle, folding as it thinks, locked into spinning rings while it uses a tool, rippling with its voice, amber when it needs your OK. Messages fly between them as beams of light over a field of drifting particles, and every tool call, screenshot and report shows in the side panel.
 - **You see what it costs.** A HUD around the map shows the Mac's CPU, GPU and memory live (every core, heat, memory pressure, network), which models are loaded and how much memory each holds, how fast replies are generated, how full each AI's context is, and a live feed of what the team is doing. The HUD button hides it.
 - **Any brain.** Runs on a local model through Ollama by default; or add API keys for Claude, OpenAI, OpenRouter or any OpenAI-compatible service. Each AI can use a different model.
@@ -99,7 +99,8 @@ mindspace/
   system.py  live readings for the HUD (CPU, GPU, memory, heat, loaded models)
   main.py    the server
 web/         the workspace: mind map, live WebGL orbs, panels, voice, setup (plain JS, no build step)
-macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mindspace itself
+macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mindspace itself;
+             browser/: Mindspace Browser's icon (make-icon.swift draws it), colour theme and start page
 ```
 
 ## Safety
@@ -108,6 +109,8 @@ macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mind
   - no AI types into password fields, or into card or IBAN fields on web pages;
   - dangerous shell commands are refused (`sudo`, `rm -rf`, disk erasing, killing processes, piping downloads into a shell, and more);
   - SSH keys, cloud credentials, keychains and browser profiles can't be read;
+  - the AIs can't change what they're allowed to do: Mindspace's own folder (settings, permissions, team, saved logins), its address and its window are off limits to them;
+  - the AIs' browser only goes to websites: nothing on this Mac or your home network, no files;
   - the file tools only ever move files to the Trash, never delete them outright. The exception is the shell skill, which no AI has unless you give it, and which asks before every command.
 - **Ask first (the default):**
   - sending (buttons labelled Send, ⌘⇧D in Mail, Return in Messages);
@@ -127,6 +130,14 @@ macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mind
   - Writes and the WebSocket must come from the page itself.
   - Keys live in the Keychain.
   - The AIs' browser has its own profile (`data/browser-profile`) and never touches yours.
+
+### Mindspace Browser and signed-in sites
+
+The web teammate browses in **Mindspace Browser**, an app of its own next to Mindspace.app, separate from your everyday browser. Mindspace makes it on first use from the Chromium build Playwright downloads: a renamed APFS clone (no extra disk space) with its own name, icon, colour theme and start page, rebuilt when Playwright updates the browser. A few strings compiled into Chromium, deep in its menus, still say "Google Chrome for Testing".
+
+**Settings → Accounts** lists the sites it's signed in to. You sign in yourself, in its window; the AIs never type passwords. For each site you choose what the AI may do: read and search always; sending messages, posting, connecting/following/liking and submitting forms default to *Ask me*; deleting, buying and account settings default to *Never*. **Read only** allows just links, tabs and the site's own search. **Only these sites** keeps the AI to the listed sites, with web search off. These rules are enforced in the browser tools, judged from the wording of what's clicked, and Settings → Safety still wins wherever it says Never.
+
+Some sites forbid automated use of accounts in their terms (LinkedIn does, and restricts accounts it catches). Keep that in mind before letting an AI act on one.
 
 Mindspace operates your real computer. Start with tasks you can watch, and keep approvals on for anything that matters.
 

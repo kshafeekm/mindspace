@@ -1,4 +1,5 @@
-"""The "browser" skill: the AI's own Chromium window (Playwright), separate from your browsers.
+"""The "browser" skill: the AI's own browser, Mindspace Browser (Chromium via Playwright; see
+browser_app.py), separate from your browsers.
 
 It keeps its own profile in data/browser-profile, so it never sees your passwords, cookies or
 history, and anything it signs in to is only there. Pages are read through their structure: a
@@ -164,13 +165,21 @@ class _Browser:
         from playwright.async_api import async_playwright
         self.pw = await async_playwright().start()
         profile.mkdir(parents=True, exist_ok=True)
+        from . import browser_app
+        exe = None if headless else await asyncio.to_thread(browser_app.ensure, self.pw.chromium.executable_path)
         self.context = await self.pw.chromium.launch_persistent_context(
-            str(profile), headless=headless, viewport={"width": 1280, "height": 820}, args=["--block-new-web-contents"])
+            str(profile), headless=headless, viewport={"width": 1280, "height": 820}, executable_path=exe,
+            args=["--block-new-web-contents", *([] if headless else browser_app.launch_args())])
         await self.context.add_init_script(_SAME_TAB_JS)
         self.context.on("close", lambda *_: self._reset())
         self.context.on("page", lambda p: self._spawn(self._guard(p)))
         for p in self.context.pages:
             await self._guard(p)
+        if not headless and self.context.pages:      # greet with Mindspace's start page until there's work
+            try:
+                await self.context.pages[0].goto("chrome://newtab/", timeout=5000)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _spawn(self, coro) -> None:
         job = asyncio.ensure_future(coro)
@@ -229,7 +238,8 @@ async def show_for_user(url: str) -> None:
 
     def front() -> None:
         from . import mac_ax
-        app = mac_ax.app_by_name("Google Chrome for Testing") or mac_ax.app_by_name("Chromium")
+        from .browser_app import NAME
+        app = mac_ax.app_by_name(NAME) or mac_ax.app_by_name("Google Chrome for Testing") or mac_ax.app_by_name("Chromium")
         if app is not None:
             mac_ax.activate(app)
     try:

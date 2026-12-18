@@ -122,7 +122,7 @@ def check_path(path: str) -> None:
 
 # Browsers, and the title of Mindspace's own page in them: the AIs don't operate Mindspace itself.
 BROWSER_APPS = {"google chrome", "safari", "arc", "firefox", "brave browser", "microsoft edge", "chromium", "opera",
-                "vivaldi", "orion", "google chrome for testing", "zen browser", "dia", "mindspace"}
+                "vivaldi", "orion", "google chrome for testing", "zen browser", "dia", "mindspace", "mindspace browser"}
 
 
 def is_mindspace_window(app_name: str, title: str) -> bool:

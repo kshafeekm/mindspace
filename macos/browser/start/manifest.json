@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Mindspace start page",
+  "version": "1.0",
+  "description": "The start page of Mindspace's browser.",
+  "chrome_url_overrides": { "newtab": "start.html" }
+}

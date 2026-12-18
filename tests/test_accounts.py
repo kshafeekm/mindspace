@@ -128,3 +128,11 @@ def test_mindspace_itself_is_off_limits_to_the_ais():
     assert not is_mindspace_url("http://127.0.0.1:3000/") and not is_mindspace_url("https://example.com/")
     assert is_mindspace_window("Google Chrome", "Mindspace") and is_mindspace_window("Safari", "Mindspace — Settings")
     assert not is_mindspace_window("TextEdit", "Mindspace notes") and not is_mindspace_window("Google Chrome", "Inbox")
+
+
+def test_mindspace_browser_falls_back_quietly_and_loads_its_look():
+    from mindspace.tools import browser_app
+    assert browser_app.ensure("/nowhere/Missing.app/Contents/MacOS/Missing") is None     # plain browser then
+    args = browser_app.launch_args()
+    assert any(a.startswith("--load-extension=") and "macos/browser/theme" in a and "macos/browser/start" in a for a in args)
+    assert browser_app.ICON.exists()

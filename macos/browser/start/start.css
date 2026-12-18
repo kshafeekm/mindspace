@@ -1,0 +1,24 @@
+:root { color-scheme: dark; --text: #e8e6f4; --dim: #8d8aa8; --accent: #b9a8ff; --cyan: #6ee7ff; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: radial-gradient(ellipse at 50% 42%, #17133a 0%, #0b0a1d 40%, #06060c 78%); color: var(--text);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; overflow: hidden; }
+#field { position: fixed; inset: 0; width: 100%; height: 100%; }
+main { position: relative; max-width: 620px; margin: 0 auto; padding-top: 12vh; text-align: center; }
+h1 { font-size: 34px; font-weight: 650; letter-spacing: .2px; margin: 26px 0 6px; }
+h1 span { font-weight: 300; color: var(--accent); }
+.lead { color: var(--dim); margin: 0 0 28px; }
+ul { list-style: none; padding: 0; margin: 0; text-align: left; display: grid; gap: 10px; }
+li { padding: 12px 16px; border: 1px solid rgba(110, 231, 255, .14); background: linear-gradient(160deg, rgba(20, 26, 52, .55), rgba(8, 10, 22, .45));
+  border-radius: 12px; color: #c9c6dd; font-size: 13.5px; }
+li b { color: var(--text); font-weight: 600; }
+.orb { position: relative; width: 150px; height: 150px; margin: 0 auto; }
+.orb b { position: absolute; inset: 18px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #fff 0%, #d9d0ff 10%, #8d6dff 34%, #4a2fd0 58%, rgba(40, 20, 140, 0) 72%);
+  filter: blur(.5px); box-shadow: 0 0 60px rgba(140, 110, 255, .55), 0 0 120px rgba(110, 80, 255, .3); animation: breathe 5s ease-in-out infinite; }
+.orb i { position: absolute; left: -22px; right: -22px; top: 50%; height: 44px; margin-top: -22px; border-radius: 50%;
+  border: 2px solid rgba(110, 231, 255, .75); box-shadow: 0 0 14px rgba(110, 231, 255, .5); transform: rotate(-18deg); animation: spin 14s linear infinite; }
+.orb i:nth-child(2) { border-color: rgba(185, 168, 255, .35); box-shadow: none; transform: rotate(32deg); animation-duration: 22s; animation-direction: reverse; }
+.orb i:nth-child(3) { inset: 2px; height: auto; margin: 0; border: 1px dashed rgba(110, 231, 255, .18); box-shadow: none; transform: none; animation-duration: 40s; }
+@keyframes breathe { 50% { transform: scale(.95); opacity: .9; } }
+@keyframes spin { from { rotate: 0deg; } to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .orb *, .orb b { animation: none; } }

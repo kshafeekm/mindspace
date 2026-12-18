@@ -11,3 +11,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .env
+/Mindspace Browser.app
+/Mindspace Browser.building.app
+# Chromium writes this into the theme folder when it loads the theme
+/macos/browser/theme/Cached Theme.pak
