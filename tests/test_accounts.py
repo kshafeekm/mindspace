@@ -133,6 +133,6 @@ def test_mindspace_itself_is_off_limits_to_the_ais():
 def test_mindspace_browser_falls_back_quietly_and_loads_its_look():
     from mindspace.tools import browser_app
     assert browser_app.ensure("/nowhere/Missing.app/Contents/MacOS/Missing") is None     # plain browser then
-    args = browser_app.launch_args()
+    args = [a.replace("\\", "/") for a in browser_app.launch_args()]     # Windows writes paths with backslashes
     assert any(a.startswith("--load-extension=") and "macos/browser/theme" in a and "macos/browser/start" in a for a in args)
     assert browser_app.ICON.exists()

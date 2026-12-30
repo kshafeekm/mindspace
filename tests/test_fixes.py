@@ -180,17 +180,29 @@ def test_wrap_up_and_cancel_by_name(monkeypatch):
 
 # ── Edyth's browser goes to websites only ─────────────────────────────────────────────────────
 
-def test_the_browser_refuses_this_mac_and_the_local_network():
-    from mindspace.tools.browser import host_reason, scheme_reason
+@pytest.mark.parametrize("lookup", ["the system's", "none"])          # Windows can't look up forms like 127.1
+def test_the_browser_refuses_this_computer_and_the_local_network(monkeypatch, lookup):
+    from mindspace.tools.browser import _numeric_host, host_reason, scheme_reason
 
     async def go():
         for url in ["http://localhost:9222/json/version", "http://127.0.0.1:11434/api/tags", "http://[::1]:8790/",
                     "http://192.168.1.1/", "https://10.0.0.5/admin", "http://169.254.169.254/latest", "http://router/",
                     "http://printer.local/", "http://2130706433/", "http://127.1/", "http://0.0.0.0:8080/",
-                    "http://[::ffff:127.0.0.1]/", "http://100.64.0.1/"]:
+                    "http://[::ffff:127.0.0.1]/", "http://100.64.0.1/", "http://127.0.1/", "http://0x7f.1/", "http://0177.0.0.1/",
+                    "http://192.168.257/", "http://10.1/", "http://127.1./", "http://%3127.1/", "http://\uff11\uff12\uff17.1/",
+                    "http://127\u30021/"]:
             assert "local network" in await host_reason(url), url
+        for url in ["http://1.2.3.4.5/", "http://127.0.0.256/", "http://09.1/", "http://example.1/"]:
+            assert "valid" in await host_reason(url), url
         assert await host_reason("https://93.184.215.14/") == ""          # a public address
+        assert await host_reason("https://93.12113678/") == ""            # the same one, written short
+        assert _numeric_host("3.basecamp.com") == "3.basecamp.com"        # a name, looked up as usual
         assert await host_reason("about:blank") == ""
+
+    async def fails(*a, **kw):
+        raise OSError("no such host")
+    if lookup == "none":
+        monkeypatch.setattr(asyncio.base_events.BaseEventLoop, "getaddrinfo", fails)
     asyncio.run(go())
     for url in ["file:///Users/someone/Library/Application Support/Google/Chrome/Local State", "chrome://version",
                 "javascript:alert(1)", "view-source:https://example.com", "data:text/html,hi"]:
@@ -246,6 +258,7 @@ class _Stubborn(_Model):
 
 @pytest.mark.parametrize("answer", [False, None])
 def test_a_no_ends_the_task_and_nothing_else_is_tried(tmp_path, monkeypatch, answer):
+    from mindspace.host import TRASH
     from mindspace.tools import files, safety
     old = tmp_path / "plan.txt"
     old.write_text("keep me")
@@ -268,7 +281,7 @@ def test_a_no_ends_the_task_and_nothing_else_is_tried(tmp_path, monkeypatch, ans
         await asyncio.wait_for(info.handle, 5)
         assert model.calls == 2                                      # one try, then the report
         assert old.exists() and [p.name for p in tmp_path.iterdir()] == ["plan.txt"]
-        assert ("said no" if answer is False else "didn't answer") in info.result and "Move plan.txt to the Trash" in info.result
+        assert ("said no" if answer is False else "didn't answer") in info.result and f"Move plan.txt to the {TRASH}" in info.result
     asyncio.run(go())
 
 

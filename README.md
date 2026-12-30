@@ -67,7 +67,7 @@ ollama pull gemma4:e2b          # listening (speech to text)
 - **Speaking** uses the voices built into Windows, or a service. Gust needs a Mac.
 - **The panels** show graphics use for NVIDIA cards only, and no heat.
 
-**Windows support is new.** It's written against Microsoft's documentation and tested with stand-ins. If something misbehaves on your PC, please [open an issue](CONTRIBUTING.md) with what you saw.
+**Windows support is new.** The automatic tests run on real Windows, where Mindspace operates Notepad, uses the Recycle Bin and speaks. It hasn't had everyday use on a PC yet. If something misbehaves on your PC, please [open an issue](CONTRIBUTING.md) with what you saw.
 
 ### Set it up
 

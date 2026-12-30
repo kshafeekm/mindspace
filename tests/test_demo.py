@@ -53,9 +53,10 @@ def play(base, allow):
 
 
 def test_the_script_plays_and_follows_your_answer(demo):
+    from mindspace.host import TRASH
     from mindspace.tools import registry
     registry._load_all()
-    for allow, ending in [(True, "in the Trash"), (False, "still in Downloads")]:
+    for allow, ending in [(True, f"in the {TRASH}"), (False, "still in Downloads")]:
         events = play(demo, allow)
         assert ending in events[-1]["text"]
         assert {e["agent"] for e in events if e["type"] == "tool"} == {"Jarvys", "Edyth", "Fryday"}

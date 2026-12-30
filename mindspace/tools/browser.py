@@ -20,7 +20,8 @@ import base64
 import ipaddress
 import re
 import time
-from urllib.parse import parse_qs, quote_plus, urlsplit
+import unicodedata
+from urllib.parse import parse_qs, quote_plus, unquote, urlsplit
 
 from .. import accounts
 from ..config import BROWSER_PROFILE, SHOTS_DIR
@@ -102,12 +103,35 @@ def _local_ip(text: str) -> bool:
     return not ip.is_global or ip.is_multicast   # loopback, private, link-local, shared, reserved…
 
 
+_NUMBER = re.compile(r"(0x[0-9a-f]*|[0-9]+)$")
+
+
+def _numeric_host(host: str) -> str | None:
+    """A host written as numbers, read the way browsers read it: 127.1, 0x7f.0.0.1 and 0177.0.0.1 are all
+    127.0.0.1. Names come back as they are; None if it ends in a number but isn't an address. The system's
+    own lookup can't be relied on for this: macOS understands these forms and Windows doesn't."""
+    labels = host.split(".")
+    if not _NUMBER.match(labels[-1]):
+        return host
+    if len(labels) > 4 or not all(_NUMBER.match(x) for x in labels):
+        return None
+    try:
+        nums = [int(x[2:] or "0", 16) if x.startswith("0x") else int(x, 8 if len(x) > 1 and x[0] == "0" else 10) for x in labels]
+    except ValueError:         # 08 and 09 aren't octal
+        return None
+    *first, last = nums
+    if any(n > 255 for n in first) or last >= 256 ** (4 - len(first)):
+        return None
+    return str(ipaddress.IPv4Address(sum(n << (8 * (3 - i)) for i, n in enumerate(first)) + last))
+
+
 async def host_reason(url: str) -> str:
     """Why this web address is on this computer or the local network ("" if it's out on the internet).
     Names are looked up too, so a public name that points at 127.0.0.1 is caught as well."""
     try:
         parts = urlsplit(url)
-        host = (parts.hostname or "").rstrip(".").lower()
+        # browsers also accept %31 for 1, full-width digits and the ideographic full stop
+        host = unicodedata.normalize("NFKC", unquote(parts.hostname or "")).replace("\u3002", ".").rstrip(".").lower()
     except ValueError:
         return "that isn't a valid web address"
     if parts.scheme.lower() not in ("http", "https"):
@@ -119,6 +143,12 @@ async def host_reason(url: str) -> str:
         return where
     if "." not in host:        # a bare name like "router" (or a number standing for an IP) is local
         return where
+    if ":" not in host:
+        address = _numeric_host(host)
+        if address is None:
+            return "that isn't a valid web address"
+        if _local_ip(address):
+            return where
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None)
     except OSError:
