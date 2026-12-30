@@ -10,8 +10,19 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
-.env
 /Mindspace Browser.app
 /Mindspace Browser.building.app
 # Chromium writes this into the theme folder when it loads the theme
 /macos/browser/theme/Cached Theme.pak
+
+# Private things that must never be published. API keys belong in the Keychain or Credential Manager (Settings saves them there)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.log
+.claude/
+.vscode/
+.idea/

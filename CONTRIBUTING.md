@@ -58,6 +58,10 @@ If it works like OpenAI's API, one entry in `mindspace/services.py` is enough to
 
 You don't need code: Settings → Team, then say what it should do. To change the team new users start with, edit `SUGGESTED` in `mindspace/agents/team.py`. Pick a colour that's easy to tell from the others, since it's how people follow who did what.
 
+## Licence
+
+Mindspace is under the [MIT Licence](LICENSE). By sending a pull request you agree that your contribution is too, and that it's yours to give. If part of it comes from another project, say which one and under what licence.
+
 ## Ground rules
 
 - **Safety is enforced in code**, never only in a prompt. A change that loosens a rule needs a clear reason in the pull request.

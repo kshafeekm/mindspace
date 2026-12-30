@@ -3,5 +3,6 @@
 *.cmd text eol=crlf
 *.png binary
 *.webp binary
+*.mp4 binary
 *.icns binary
 *.wav binary

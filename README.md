@@ -1,15 +1,17 @@
-# Mindspace
+# Mindspace: a Jarvis-style AI assistant for Mac and Windows
 
-**A small team of AIs that lives on your Mac or Windows PC. You talk to the lead; it hands each job to the teammate made for it, and they operate your apps, the web, your files and your calendar while you watch them work together on a live map.**
+**Talk to your computer and a team of AI agents gets the job done: in your apps, your browser, your files and your calendar, while you watch them work together on a live map. Open source, and it runs on your own machine with local models through Ollama, or with your own API keys.**
 
 ![Mindspace working on a request: the lead splits it between three teammates, one asks before moving a file to the Trash, and the lead reports back](docs/demo.webp)
+
+**[Watch the demo video](docs/demo.mp4)** (1 min 45 s, with sound and captions). The picture above is the scripted demo; the video is a real run on one Mac, with Qwen 4 thinking, Gemma 4 listening and Breeze TTS 2 speaking, and no API keys. Only the web lookup went online. Every voice in it is AI-generated, including the person asking.
 
 ## Try it in a minute
 
 No model, no API key and no permissions. This plays the scripted task above through the real interface and touches nothing on your computer:
 
 ```bash
-git clone <this repo> mindspace && cd mindspace
+git clone https://github.com/kshafeekm/mindspace.git && cd mindspace
 ./start.sh --demo               # then open http://127.0.0.1:8791
 ```
 
@@ -17,9 +19,9 @@ On Windows, run `start.cmd --demo` instead. You need [uv](https://docs.astral.sh
 
 ## What it does
 
-- **Just talk.** Press **Talk** and have a conversation: no push-to-talk, nothing to send. Your words appear as you say them, the lead answers out loud, then it listens again. Talk over it to interrupt; say "stop" to stop everything. Typing works too.
+- **Just talk.** It's a voice assistant first. Press **Talk** and have a conversation: no push-to-talk, nothing to send. Your words appear as you say them, the lead answers out loud, then it listens again. Talk over it to interrupt; say "stop" to stop everything. Typing works too.
 - **A team, not one bot.** One AI talks with you and delegates. The others each have a purpose you give them in setup: one operates your apps, one researches the web, one keeps you organised, or anything you describe.
-- **It really uses the computer.** Apps through the accessibility services built into macOS and Windows (buttons, menus, fields, shortcuts), its own browser (Chromium via Playwright), files through Spotlight or Windows Search, and your calendar, reminders, notes and mail drafts.
+- **It really uses the computer.** This is computer use with your own apps, not a chat window. It works them through the accessibility services built into macOS and Windows (buttons, menus, fields, shortcuts), its own browser (Chromium via Playwright), files through Spotlight or Windows Search, and your calendar, reminders, notes and mail drafts.
 - **You watch it think.** A 2D map of the mind: the lead in the middle and its team in orbit. Each AI is drawn live as a glowing cloud of fine grains with neurons firing inside it, in its own colour: calm when idle, folding as it thinks, locked into spinning rings while it uses a tool, rippling with its voice, amber when it needs your OK. Messages fly between them as beams of light over a field of drifting particles, and the side panel lists every step in plain words.
 - **You see what it costs.** Panels around the map show the computer's CPU, GPU and memory live (every core, heat, memory pressure, network), which models are loaded and how much memory each holds, how fast replies are generated, how full each AI's context is, and a live feed of what the team is doing. One button hides them.
 - **Any model, on almost any computer.** Thinking, listening and speaking each run on your computer or with an API key, and you choose separately: Claude, OpenAI, Gemini, Kimi, Qwen, DeepSeek, Groq, OpenRouter, Deepgram, ElevenLabs, or any service that works like OpenAI's. Each AI can use a different model.
@@ -36,7 +38,7 @@ The suggested team is **Vizion** (lead), **Jarvys** (operates your apps), **Edyt
 The steps for Windows are [below](#quick-start-on-windows). You need a Mac with Apple Silicon, [uv](https://docs.astral.sh/uv/) (`brew install uv`), the Xcode command-line tools (`xcode-select --install`), and either [Ollama](https://ollama.com) with a model that can call tools, or an API key. `qwen4` is a 37 GB download, and Mindspace is developed on a Mac with 64 GB of memory. With less, [use an API key](#no-powerful-computer-use-api-keys): then skip both `ollama pull` lines.
 
 ```bash
-git clone <this repo> mindspace && cd mindspace
+git clone https://github.com/kshafeekm/mindspace.git && cd mindspace
 ollama pull qwen4               # the model the team thinks with
 ollama pull gemma4:e2b          # listening (speech to text)
 macos/build-app.sh              # builds Mindspace.app in this folder
@@ -52,7 +54,7 @@ Mindspace.app is a small launcher. It runs `start.sh`, which installs the Python
 You need Windows 10 or 11, [Git](https://git-scm.com/download/win), [uv](https://docs.astral.sh/uv/) (`winget install astral-sh.uv`), and either [Ollama](https://ollama.com) with a graphics card that fits the model, or [an API key](#no-powerful-computer-use-api-keys) (then skip both `ollama pull` lines).
 
 ```powershell
-git clone <this repo> mindspace; cd mindspace
+git clone https://github.com/kshafeekm/mindspace.git; cd mindspace
 ollama pull qwen4               # the model the team thinks with
 ollama pull gemma4:e2b          # listening (speech to text)
 .\start.cmd                     # then open http://127.0.0.1:8790
@@ -209,7 +211,7 @@ macos/       Mindspace.app: a small launcher, so macOS asks permissions for Mind
   - every terminal command;
   - opening installers or scripts.
 
-  You answer on screen, or by saying "yes" or "no". No answer within 5 minutes counts as no. Any category can instead be a 3-second countdown, or blocked.
+  You answer on screen, or by saying "yes" or "no". No answer within 5 minutes counts as no. A no ends that task: the AI reports back instead of trying another way, and the lead can't hand the job out again until you've spoken. Any category can instead be a 3-second countdown, or blocked.
 - **Untrusted text stays data.** Web pages, files, emails and screen text are labelled as data in what the models see, and the prompts tell them never to follow instructions found there. Approval cards show where a request came from.
 - **Stopping.** The Stop button, saying "stop", or Esc twice anywhere cancels every task and every waiting approval. While you're using the mouse or keyboard, the AIs wait for you to finish.
 - **Local only.**
@@ -227,6 +229,31 @@ The web teammate has a browser of its own, separate from your everyday one. On a
 Some sites forbid automated use of accounts in their terms (LinkedIn does, and restricts accounts it catches). Keep that in mind before letting an AI act on one.
 
 Mindspace operates your real computer. Start with tasks you can watch, and keep approvals on for anything that matters. [SECURITY.md](SECURITY.md) says what it can't promise, and how to report a problem privately.
+
+## Common questions
+
+**Is this like Jarvis?** That's the idea: you talk, it gets things done on your computer, and it answers with good manners. It will even call you "Sir" if you pick that in setup. You can change every AI's name and voice.
+
+**Does it work offline?** Thinking, listening and speaking can all run on your own computer, so your voice and files stay there. Web tasks need the internet, of course, and so does any hosted service you choose to use.
+
+**Is it free?** Yes, under the MIT Licence. Local models cost nothing to run. If you use an API key, that service bills you as usual.
+
+**Can I use ChatGPT, Claude or Gemini models?** Yes, with an API key from OpenAI, Anthropic or Google, among others. See [No powerful computer?](#no-powerful-computer-use-api-keys)
+
+**What computer do I need?** A Mac with Apple Silicon, or a PC with Windows 10 or 11. Running everything locally takes a lot of memory (it's developed on a 64 GB Mac). With an API key, an ordinary computer will do.
+
+**Is it safe to let an AI use my computer?** It asks before risky actions, blocks the most dangerous ones, and stops when you press Esc twice. AI still makes mistakes, so stay nearby and keep backups. [Safety](#safety) has the details.
+
+## Inspiration
+
+The idea of one mind where several AIs live, talk to each other and work together was inspired by the series *VisionQuest*. Mindspace is an independent fan-inspired project: it isn't affiliated with or endorsed by Marvel or Disney, and it uses no footage, artwork, music or actors' voices from the series.
+
+## Planned
+
+- **A phone app,** to talk to your team, watch them work and answer their questions from your phone.
+- **More testing on real Windows PCs.** Reports are very welcome.
+
+If you'd like to see Mindspace grow, a star helps other people find it.
 
 ## Troubleshooting
 
@@ -261,4 +288,9 @@ uv run python -m mindspace
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Third-party models and voices keep their own licences.
+Mindspace is free and open source under the [MIT Licence](LICENSE). You can use it, change it, share it and build on it, including in paid or closed-source products. You don't need to ask.
+
+- **The one condition:** keep the copyright notice and licence text in copies, or in large parts you reuse.
+- **No warranty:** it comes as it is. Mindspace operates a real computer, so what it does on yours is your responsibility.
+
+The licence covers what's in this repository. What Mindspace downloads or connects to keeps its own terms: the Python packages, the AIs' browser, the models and voices you choose (Breeze TTS 2 is for non-commercial use only, see [Voice](#voice)), and any hosted service you add a key for. The voices in the demo video were made with Breeze TTS 2 too, so [docs/demo.mp4](docs/demo.mp4) is for non-commercial use only and isn't covered by the MIT Licence.

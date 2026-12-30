@@ -1,9 +1,12 @@
 [project]
 name = "mindspace"
 version = "0.1.0"
-description = "A team of AIs that lives in one mind: talk to the lead, it hands work to specialists that operate your Mac or Windows PC"
+description = "Jarvis-style AI assistant for Mac and Windows: talk to a team of AI agents that operates your apps, browser, files and calendar"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Shafeek" }]
+keywords = ["jarvis", "ai-assistant", "voice-assistant", "ai-agents", "computer-use", "local-llm", "ollama"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115",
@@ -23,6 +26,10 @@ dependencies = [
     "comtypes>=1.4.11; sys_platform == 'win32'",
     "pillow>=12; sys_platform == 'win32'",
 ]
+
+[project.urls]
+Repository = "https://github.com/kshafeekm/mindspace"
+Issues = "https://github.com/kshafeekm/mindspace/issues"
 
 [dependency-groups]
 dev = ["pytest>=8"]
