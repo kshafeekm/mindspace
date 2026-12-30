@@ -1,0 +1,7 @@
+# Same line endings on every system; Windows' batch files need their own.
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.webp binary
+*.icns binary
+*.wav binary

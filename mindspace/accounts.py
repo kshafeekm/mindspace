@@ -1,7 +1,7 @@
 """Websites Edyth is signed in to, and what she may do on each.
 
 You sign in yourself, in her browser window (the AIs never type passwords). Her browser keeps the
-login like any browser does, in data/browser-profile on this Mac. Here you list those sites and set,
+login like any browser does, in data/browser-profile on this computer. Here you list those sites and set,
 for each kind of action, Allow / Ask me / Never; or make a site Read only.
 
 How the rules are applied (in the browser tools, not just the AI's instructions):
@@ -92,7 +92,7 @@ def _clean_site(raw: dict) -> dict:
 
 def load() -> dict:
     try:
-        raw = json.loads(FILE.read_text())
+        raw = json.loads(FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
     sites, seen = [], set()
@@ -117,7 +117,7 @@ def save(data: dict) -> dict:
             seen.add(c["domain"])
             clean["sites"].append(c)
     FILE.parent.mkdir(parents=True, exist_ok=True)
-    FILE.write_text(json.dumps(clean, indent=2))
+    FILE.write_text(json.dumps(clean, indent=2), encoding="utf-8")
     return clean
 
 

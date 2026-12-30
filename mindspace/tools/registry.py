@@ -11,16 +11,17 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from .. import host
 from ..events import bus
 from ..llm import ToolCall, ToolSpec
 from .safety import Blocked, Denied, approvals
 
 # Skills: what an AI can be given in setup.
 SKILLS = {
-    "mac": "Operate apps on the Mac: read the screen, click, type, use menus and shortcuts, open apps",
+    "computer": f"Operate apps on the {host.COMPUTER}: read the screen, click, type, use menus and shortcuts, open apps",
     "browser": "Use its own web browser: open pages, read them, click links, fill in forms",
     "files": "Find, read and write files in your home folder",
-    "organizer": "Calendar, Reminders, Notes, and drafting emails in Mail",
+    "organizer": "Calendar, reminders, notes, and drafting emails",
     "shell": "Run terminal commands (each one needs your OK)",
 }
 
@@ -38,7 +39,7 @@ class Ctx:
     agent: str
     task_id: int
     gui_lock: asyncio.Lock
-    guard: object | None = None     # the physical-input watcher (mac_input.Guard), if running
+    guard: object | None = None     # the physical-input watcher (guard.py), if running
 
     async def approve(self, category: str, summary: str, detail: str = "", source: str = "") -> None:
         await approvals.request(self.agent, category, summary, detail, source)
@@ -155,4 +156,8 @@ def _load_all() -> None:
     if _loaded:
         return
     _loaded = True
-    from . import browser, files, mac, organizer, shell  # noqa: F401
+    from . import apps, browser, files, shell  # noqa: F401
+    if host.WINDOWS:
+        from ..windows import organizer  # noqa: F401
+    else:
+        from . import organizer  # noqa: F401

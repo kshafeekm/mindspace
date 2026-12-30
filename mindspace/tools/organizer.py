@@ -1,4 +1,4 @@
-"""The "organizer" skill: Calendar and Reminders (through EventKit, Apple's own framework), Notes,
+"""The "organizer" skill on macOS (windows/organizer.py is the other one): Calendar and Reminders (through EventKit, Apple's own framework), Notes,
 and drafting emails in Mail.
 
 Drafts only: an email is opened ready to send, and sending it is a separate step that asks you.
@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 import EventKit
 from Foundation import NSDate
 
+from .dates import parse_when, today
 from .registry import Ctx, Result, tool
 
 _store = None
@@ -56,22 +57,12 @@ def _pydate(d) -> datetime | None:
     return datetime.fromtimestamp(d.timeIntervalSince1970()) if d is not None else None
 
 
-def _parse_when(s: str) -> datetime:
-    s = s.strip().replace("T", " ")
-    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(s, fmt)
-        except ValueError:
-            pass
-    raise ValueError(f"Use a date like 2026-12-16 14:30, not {s!r}.")
-
-
 @tool("calendar_events", "organizer", "List calendar events from today (or a start date) for a number of days.",
       {"days": {"type": "integer", "description": "Default 1"}, "start": {"type": "string", "description": "YYYY-MM-DD, default today"}})
 async def calendar_events(args: dict, ctx: Ctx) -> Result:
     if not await asyncio.to_thread(_access, EventKit.EKEntityTypeEvent):
         return Result("No access to Calendar. Allow it in System Settings → Privacy & Security → Calendars.", ok=False)
-    start = _parse_when(args["start"]) if args.get("start") else datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    start = parse_when(args["start"]) if args.get("start") else today()
     end = start + timedelta(days=max(1, min(31, int(args.get("days") or 1))))
     store = _ekstore()
     pred = store.predicateForEventsWithStartDate_endDate_calendars_(_nsdate(start), _nsdate(end), None)
@@ -95,7 +86,7 @@ async def add_event(args: dict, ctx: Ctx) -> Result:
     if not await asyncio.to_thread(_access, EventKit.EKEntityTypeEvent):
         return Result("No access to Calendar.", ok=False)
     store = _ekstore()
-    start = _parse_when(args["start"])
+    start = parse_when(args["start"])
     ev = EventKit.EKEvent.eventWithEventStore_(store)
     ev.setTitle_(args["title"])
     ev.setStartDate_(_nsdate(start))

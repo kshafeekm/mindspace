@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
-import time
 from pathlib import Path
 
 import Quartz
 
-from ..config import SHOTS_DIR
+from .shots import keep
 
 
 def allowed() -> bool:
@@ -31,7 +30,7 @@ def front_window_id(pid: int) -> int | None:
     return None
 
 
-async def capture(pid: int | None = None, max_px: int = 1280) -> tuple[bytes, str]:
+async def capture(app=None, max_px: int = 1280) -> tuple[bytes, str]:
     """(JPEG bytes, URL of the saved copy for the workspace)."""
     if not allowed():
         raise PermissionError("Screen Recording is off for the app running Mindspace. Turn it on in "
@@ -39,15 +38,13 @@ async def capture(pid: int | None = None, max_px: int = 1280) -> tuple[bytes, st
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "shot.jpg"
         args = ["screencapture", "-x", "-t", "jpg"]
-        wid = front_window_id(pid) if pid else None
+        wid = front_window_id(app.processIdentifier()) if app is not None else None
         if wid:
             args += ["-o", "-l", str(wid)]   # -o: without the window's shadow
         await _run(*args, str(path))
         await _run("sips", "-Z", str(max_px), str(path))
         data = path.read_bytes()
-    name = f"{time.strftime('%H%M%S')}-{int(time.time() * 1000) % 1000:03d}.jpg"
-    (SHOTS_DIR / name).write_bytes(data)
-    return data, f"/shots/{name}"
+    return data, keep(data)
 
 
 async def _run(*args: str) -> None:

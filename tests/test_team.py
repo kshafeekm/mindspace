@@ -5,7 +5,7 @@ from mindspace.llm import Message, ToolCall
 
 def test_find_by_spoken_spelling():
     team = Team(SUGGESTED)
-    assert team.find("Jarvis").name == "Jarvys"
+    assert team.find("Jarviz").name == "Jarvys"      # as speech to text might spell it
     assert team.find("edith").name == "Edyth"
     assert team.find("Friday").name == "Fryday"
     assert team.find("Vision").name == "Vizion"

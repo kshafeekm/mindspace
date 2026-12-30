@@ -8,14 +8,17 @@
 <body>
   <canvas id="field" aria-hidden="true"></canvas>
   <main>
-    <div class="orb" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
-    <h1>Mindspace <span>Browser</span></h1>
+    <svg class="mark" viewBox="0 0 24 24" width="44" height="44" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="4.6" fill="currentColor"/>
+      <ellipse cx="12" cy="12" rx="10.5" ry="3.9" stroke="#98b4ff" stroke-width="1.5" transform="rotate(-24 12 12)"/>
+    </svg>
+    <h1>Mindspace Browser</h1>
     <p class="lead">Your AI team browses here, apart from your everyday browser.</p>
-    <ul>
-      <li><b>Signed-in sites:</b> you sign in yourself, from Mindspace → Settings → Accounts. There you choose what the AI may do on each site: allow, ask you first, or never.</li>
-      <li><b>Websites only:</b> pages here can't reach this Mac or your home network, and can't open files.</li>
-      <li><b>Your passwords stay yours:</b> the AIs never type them. Logins are kept on this Mac only.</li>
-    </ul>
+    <dl>
+      <div><dt>You sign in</dt><dd>Add a site in Mindspace, under Settings, Accounts. There you choose what the AI may do on it: allow, ask you first, or never.</dd></div>
+      <div><dt>Websites only</dt><dd>Pages here can't reach this Mac or your home network, and can't open files.</dd></div>
+      <div><dt>Passwords stay yours</dt><dd>The AIs never type them. Logins are kept on this Mac.</dd></div>
+    </dl>
   </main>
   <script src="start.js"></script>
 </body>

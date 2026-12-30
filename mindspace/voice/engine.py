@@ -1,18 +1,18 @@
 """Listening and speaking, for every AI in its own voice.
 
 Listening: your words (a WAV recorded by the page) go to an OpenAI-style /audio/transcriptions
-route. By default that's Ollama with Gemma 4 E2B, on this Mac.
+route. By default that's Ollama with Gemma 4 E2B, on this computer.
 
 Speaking: each AI's profile names a voice as "engine:id":
   gust:<id>     Gust, a real-time Apple-GPU build of Breeze TTS 2 (best; needs Gust installed). The
                 voice is cloned from a reference clip: data/voices/<id>/reference.wav + .txt, or
                 <voice folder>/<id>/voice/reference.wav + .txt (voices you made before).
-  say:<name>    a voice built into macOS (always there; e.g. say:Daniel, say:Samantha)
+  say:<name>    a voice built into macOS or Windows (always there; e.g. say:Daniel, say:Zira)
   openai:<name> OpenAI's text-to-speech (needs an OpenAI key; e.g. openai:alloy)
 All three stream raw 24 kHz 16-bit mono PCM to the page, which plays it as it arrives.
 
-Gust is shared: if one is already running on 127.0.0.1:8080 (Emlin Labs starts the same one), it's
-used as is. Otherwise Mindspace starts it, bound to this Mac only, and stops it after 15 idle minutes.
+Gust is shared: if one is already running on 127.0.0.1:8080 (another app may use the same one), it's
+used as is. Otherwise Mindspace starts it, bound to this computer only, and stops it after 15 idle minutes.
 """
 
 from __future__ import annotations
@@ -33,8 +33,10 @@ from pathlib import Path
 
 import httpx
 
-from .. import secrets
+from .. import host
 from ..config import DATA_DIR, settings
+from ..services import is_local
+from . import hosted
 
 VOICES_DIR = DATA_DIR / "voices"
 CANDIDATES_DIR = VOICES_DIR / "candidates"
@@ -61,6 +63,8 @@ def _gust_paths() -> dict | None:
 
 
 def gust_installed() -> bool:
+    if host.WINDOWS:          # it's built for Apple's graphics chips
+        return False
     p = _gust_paths()
     return bool(p and p["python"].exists() and (p["model"] / "config.json").exists())
 
@@ -76,13 +80,13 @@ def reference_for(voice_id: str) -> Path | None:
     return None
 
 
-def engine_of(voice: str) -> tuple[str, str]:
-    """("gust" | "say" | "openai", id). A voice with no engine (or a Gust voice when Gust isn't
-    installed) falls back to the Mac's own voices, so speaking always works."""
+def engine_of(voice: str, engine: str = "") -> tuple[str, str]:
+    """("gust" | "say" | a hosted service, voice id; "" = pick one). `engine` or the setting overrides the
+    voice's own. A Gust voice falls back to the computer's own voices when Gust isn't installed."""
     eng, _, vid = voice.partition(":") if ":" in voice else ("gust", "", voice)
-    choice = settings["voice"]["tts"].get("engine", "auto")
-    if choice not in ("auto", "") and choice != eng:
-        return (choice, settings["voice"]["tts"].get("openai_voice", "alloy")) if choice == "openai" else (choice, "")
+    choice = engine or settings["voice"]["tts"].get("engine") or "auto"
+    if choice != "auto" and choice != eng:
+        eng, vid = choice, ""
     if eng == "gust" and (not gust_installed() or not vid or reference_for(vid) is None):
         return "say", ""
     return eng, vid
@@ -117,14 +121,14 @@ class Gust:
                 return
             p = _gust_paths()
             if not gust_installed() or p is None:
-                self.state, self.error = "error", "Gust isn't installed (see the README), so the Mac's own voices are used."
+                self.state, self.error = "error", "Gust isn't installed (see the README), so the computer's own voices are used."
                 raise RuntimeError(self.error)
             self.state, self.error = "starting", None
             if self.proc is None or self.proc.poll() is not None:
                 p["voices"].mkdir(parents=True, exist_ok=True)
                 log = open(GUST_LOG, "ab")   # noqa: SIM115 — the child owns it from here
                 # Gust's own launcher listens on every network interface with CORS open to any site;
-                # started here it listens on this Mac only, with no CORS.
+                # started here it listens on this computer only, with no CORS.
                 self.proc = subprocess.Popen(
                     [str(p["python"]), "-m", "breeze_infer.api", str(p["model"]), "--host", "127.0.0.1", "--port", "8080",
                      "--ws-port", "disabled", "--chunk-first", "1", "--chunk-max", "1", "--voices-dir", str(p["voices"])],
@@ -179,7 +183,7 @@ class Gust:
                 await c.delete(f"/v1/voices/{voice_id}")
                 exists = False
             if not exists:
-                r = await c.post("/v1/voices", data={"name": voice_id, "ref_text": (ref / "reference.txt").read_text().strip()},
+                r = await c.post("/v1/voices", data={"name": voice_id, "ref_text": (ref / "reference.txt").read_text(encoding="utf-8").strip()},
                                  files={"ref_audio": ("reference.wav", (ref / "reference.wav").read_bytes(), "audio/wav")})
                 if r.status_code not in (200, 201, 409):
                     raise RuntimeError(_err(r))
@@ -227,21 +231,24 @@ gust = Gust()
 _SAY_DEFAULTS = ["Daniel", "Samantha", "Karen", "Moira", "Rishi", "Tessa", "Alex", "Fred"]
 
 
-async def speak(text: str, voice: str, slot: int = 0) -> AsyncIterator[bytes]:
-    """24 kHz s16le PCM for one line. `slot` picks a different built-in voice per AI as a fallback."""
-    eng, vid = engine_of(voice)
+async def speak(text: str, voice: str, slot: int = 0, engine: str = "") -> AsyncIterator[bytes]:
+    """24 kHz s16le PCM for one line. `slot` gives each AI a different voice when none is picked."""
+    eng, vid = engine_of(voice, engine)
     if eng == "gust":
         await gust.register(vid)
         async for chunk in gust.stream({"voice_id": vid, "text": text}):
             yield chunk
-    elif eng == "openai":
-        async for chunk in _openai_tts(text, vid or settings["voice"]["tts"].get("openai_voice", "alloy")):
+    elif eng in hosted.SPEAKERS:
+        async for chunk in hosted.speak(eng, text, vid, slot):
             yield chunk
     else:
-        yield await _say(text, vid or _SAY_DEFAULTS[slot % len(_SAY_DEFAULTS)])
+        yield await _say(text, vid or ("" if host.WINDOWS else _SAY_DEFAULTS[slot % len(_SAY_DEFAULTS)]), slot)
 
 
-async def _say(text: str, name: str) -> bytes:
+async def _say(text: str, name: str, slot: int = 0) -> bytes:
+    if host.WINDOWS:
+        from ..windows import speech
+        return await asyncio.to_thread(speech.speak, text, name, slot)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "say.wav"
         args = ["say", "-o", str(out), f"--data-format=LEI16@{RATE}"]
@@ -258,20 +265,11 @@ async def _say(text: str, name: str) -> bytes:
             return w.readframes(w.getnframes())
 
 
-async def _openai_tts(text: str, voice: str) -> AsyncIterator[bytes]:
-    import openai
-    key = secrets.get_key("openai")
-    if not key:
-        raise RuntimeError("OpenAI speech needs an OpenAI API key (Settings → Brain).")
-    client = openai.AsyncOpenAI(api_key=key)
-    async with client.audio.speech.with_streaming_response.create(
-            model="gpt-4o-mini-tts", voice=voice, input=text, response_format="pcm") as r:
-        async for chunk in r.iter_bytes(4800):
-            yield chunk
-
-
 def say_voices() -> list[str]:
-    """English voices built into this Mac."""
+    """English voices built into this computer."""
+    if host.WINDOWS:
+        from ..windows import speech
+        return speech.voices()
     out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True).stdout
     names = []
     for line in out.splitlines():
@@ -279,6 +277,14 @@ def say_voices() -> list[str]:
         if m and "(" not in m.group(1):
             names.append(m.group(1).strip())
     return names
+
+
+async def check_listening(provider: str = "", model: str = "") -> dict:
+    """Have the computer say a line, and see what the speech-to-text service makes of it: no microphone needed."""
+    line = "Hello, can you hear me clearly?"
+    pcm = await _say(line, "")
+    r = await transcribe(base64.b64encode(wav_bytes(pcm)).decode(), provider, model)
+    return {"said": line, "heard": r["text"] or r.get("heard", ""), "ms": r["ms"]}
 
 
 # ── voice design (Gust): invent a voice from a description, then keep one take as its reference ──
@@ -290,7 +296,7 @@ async def design(agent_id: str, instruction: str, text: str, seeds: list[int]) -
             pcm += chunk
         name = f"{agent_id}-{seed}.wav"
         _write_wav(CANDIDATES_DIR / name, bytes(pcm))
-        (CANDIDATES_DIR / f"{agent_id}-{seed}.json").write_text(json.dumps({"instruction": instruction, "text": text, "seed": seed}))
+        (CANDIDATES_DIR / f"{agent_id}-{seed}.json").write_text(json.dumps({"instruction": instruction, "text": text, "seed": seed}), encoding="utf-8")
         out.append({"file": name, "url": f"/voices/candidates/{name}", "seconds": round(len(pcm) / 2 / RATE, 1), "seed": seed})
     return out
 
@@ -298,12 +304,12 @@ async def design(agent_id: str, instruction: str, text: str, seeds: list[int]) -
 async def adopt(agent_id: str, candidate: str) -> str:
     """Make a designed take the AI's voice: its reference clip, registered with Gust as `agent_id`."""
     src = CANDIDATES_DIR / Path(candidate).name
-    meta = json.loads(src.with_suffix(".json").read_text())
+    meta = json.loads(src.with_suffix(".json").read_text(encoding="utf-8"))
     dest = VOICES_DIR / agent_id
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "reference.wav").write_bytes(src.read_bytes())
-    (dest / "reference.txt").write_text(meta["text"])
-    (dest / "description.txt").write_text(meta["instruction"])
+    (dest / "reference.txt").write_text(meta["text"], encoding="utf-8")
+    (dest / "description.txt").write_text(meta["instruction"], encoding="utf-8")
     gust.registered.discard(agent_id)
     await gust.register(agent_id, force=True)
     return f"gust:{agent_id}"
@@ -318,28 +324,25 @@ def _write_wav(path: Path, pcm: bytes) -> None:
 
 
 # ── listening ────────────────────────────────────────────────────────────────────────────────
-async def transcribe(wav_b64: str) -> dict:
+def stt_local() -> bool:
+    """Whether speech to text runs on this computer: then the page can also ask for your words as you talk,
+    several times per sentence. A hosted service would charge for each of those."""
+    return is_local(settings["providers"].get(settings["voice"]["stt"]["provider"], {}))
+
+
+async def warm_listening() -> None:
+    """Load the speech-to-text model before your first sentence needs it."""
+    if stt_local():
+        await transcribe(base64.b64encode(wav_bytes(bytes(RATE))).decode())      # half a second of silence
+
+
+async def transcribe(wav_b64: str, provider: str = "", model: str = "") -> dict:
     wav = base64.b64decode(wav_b64, validate=True)
     stt = settings["voice"]["stt"]
-    conf = settings["providers"].get(stt["provider"], {})
-    if conf.get("kind") == "ollama":
-        base, key = conf.get("base_url", "http://127.0.0.1:11434").rstrip("/") + "/v1", None
-    else:
-        base, key = conf.get("base_url", "https://api.openai.com/v1"), secrets.get_key(stt["provider"])
-    started = time.perf_counter()
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    pid, model = provider or stt["provider"], model or stt["model"]
     lang = (stt.get("language") or "").strip().lower()
-    data = {"model": stt["model"], "response_format": "json", "temperature": "0", **({"language": lang} if lang else {})}
-    async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as c:
-        r = await c.post(f"{base}/audio/transcriptions", headers=headers, data=data,
-                         files={"file": ("speech.wav", wav, "audio/wav")})
-    if r.status_code >= 400:
-        try:
-            msg = r.json()["error"]["message"]
-        except (ValueError, KeyError, TypeError):
-            msg = r.text[:300]
-        raise RuntimeError(msg)
-    text = r.json().get("text", "").strip()
+    started = time.perf_counter()
+    text = (await hosted.hear(pid, settings["providers"].get(pid, {}), model, wav, lang)).strip()
     ms = round((time.perf_counter() - started) * 1000)
     why = noise_reason(text, lang)
     if why:
@@ -378,8 +381,8 @@ async def status() -> dict:
         gust.state = "ready"
     elif gust.state == "ready":
         gust.state = "stopped"
-    return {"gust_installed": gust_installed(), "gust": gust.state, "gust_error": gust.error,
-            "engine": settings["voice"]["tts"].get("engine", "auto"), "stt": settings["voice"]["stt"],
+    return {"gust_installed": gust_installed(), "gust_possible": not host.WINDOWS, "gust": gust.state, "gust_error": gust.error,
+            "engine": settings["voice"]["tts"].get("engine", "auto"), "stt": settings["voice"]["stt"], "stt_local": stt_local(),
             "sample_rate": RATE, "voices": sorted(p.name for p in VOICES_DIR.iterdir() if (p / "reference.wav").exists()),
             "home_voices": home_voices(), "candidates": candidates()}
 

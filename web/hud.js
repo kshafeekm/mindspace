@@ -1,13 +1,14 @@
-/* Mindspace — the HUD: live readings around the map.
+/* Mindspace — the live readings around the map.
 
-   Top left, the machine: CPU, GPU and memory as ring gauges with two minutes of history, every CPU
-   core, heat, memory pressure, swap, load and network. Top right, the brain: which models are held in
-   memory (and when they'll be unloaded), how fast replies are generated, time to the first word, how
-   full the context is, and the voice. Bottom left, the team: tasks, steps, approvals, Mindspace's own
-   memory. Bottom right, a live feed of what the AIs are doing.
+   Top left, this computer: CPU, GPU and memory with two minutes of history, every CPU core, heat, memory
+   pressure, swap, load and network. Top right, the brain: which models are held in memory (and when
+   they'll be unloaded), how fast replies are generated, time to the first word, how full the context
+   is, and the voice. Bottom left, the team: tasks, steps, approvals, Mindspace's own memory. Bottom
+   right, what the AIs are doing right now.
 
    Machine readings come from /api/system every 1.5 s while the page is visible; the rest comes from
-   the same events that drive the map. The HUD button in the header hides it. */
+   the same events that drive the map. The gauge button in the header hides them. The computer's name
+   isn't shown, so a screenshot is safe to share. */
 "use strict";
 
 const GB = 2 ** 30;
@@ -21,46 +22,38 @@ const fmtDur = (s) => {
 const fmtK = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}K` : String(Math.round(n)));
 const heat = (v) => (v >= 88 ? "hot" : v >= 70 ? "warm" : "");
 const STATE_HEAT = { nominal: "", normal: "", fair: "warm", warning: "warm", serious: "hot", critical: "hot" };
-const ARG_KEYS = ["url", "query", "path", "name", "app", "combo", "find", "text", "title", "start", "agent"];
 
 const gauge = (key, label) => `
   <div class="gauge g-${key}" data-g="${key}">
-    <svg viewBox="0 0 64 64" aria-hidden="true">
-      <circle class="ticks" cx="32" cy="32" r="30"/><circle class="track" cx="32" cy="32" r="25"/>
-      <circle class="arc" cx="32" cy="32" r="25"/>
-    </svg>
-    <div class="gv"><b>--</b><small>%</small></div>
+    <svg viewBox="0 0 64 64" aria-hidden="true"><circle class="track" cx="32" cy="32" r="25"/><circle class="arc" cx="32" cy="32" r="25"/></svg>
+    <div class="gv"><b>–</b><small>%</small></div>
     <div class="gl">${label}</div><div class="gs" data-k="${key}-sub"></div>
   </div>`;
 
 const TEMPLATE = `
-  <section class="hp tl" aria-label="This Mac">
-    <header><i class="dot"></i><span class="tag">SYS</span><span class="ttl" data-k="host">—</span></header>
-    <div class="sub" data-k="chip">connecting…</div>
-    <div class="gauges">${gauge("cpu", "CPU")}${gauge("gpu", "GPU")}${gauge("mem", "MEM")}</div>
+  <section class="hp tl" aria-label="This ${OS.pc}">
+    <header><span class="ttl">This ${OS.pc}</span><span class="sub" data-k="chip"></span></header>
+    <div class="gauges">${gauge("cpu", "CPU")}${gauge("gpu", "GPU")}${gauge("mem", "Memory")}</div>
     <canvas class="spark" data-s="sys"></canvas>
     <div class="cores" data-k="cores" title="Every CPU core, live"></div>
     <dl class="kv">
-      <dt>Thermal</dt><dd data-k="thermal">—</dd>
-      <dt>Pressure</dt><dd data-k="pressure">—</dd>
-      <dt>Swap</dt><dd data-k="swap">—</dd>
-      <dt>Load</dt><dd data-k="load">—</dd>
-      <dt>Net</dt><dd data-k="net">—</dd>
-      <dt>Uptime</dt><dd data-k="uptime">—</dd>
+      <dt>Heat</dt><dd data-k="thermal">–</dd>
+      <dt>Pressure</dt><dd data-k="pressure">–</dd>
+      <dt>Swap</dt><dd data-k="swap">–</dd>
+      <dt>Network</dt><dd data-k="net">–</dd>
     </dl>
   </section>
-  <section class="hp tr" aria-label="The brain">
-    <header><i class="dot"></i><span class="tag">NEURAL</span><span class="ttl">Brain</span></header>
+  <section class="hp tr" aria-label="The model">
+    <header><span class="ttl">Model</span><span class="sub" data-k="voice"></span></header>
     <div class="models" data-k="models"></div>
-    <div class="metric"><span>Generation</span><b data-k="tps">—</b></div>
+    <div class="metric"><span>Speed</span><b data-k="tps">–</b></div>
     <canvas class="spark" data-s="tps"></canvas>
-    <div class="metric"><span>First word</span><b data-k="ttft">—</b></div>
-    <div class="metric"><span>Context</span><b data-k="ctx">—</b></div>
+    <div class="metric"><span>First word</span><b data-k="ttft">–</b></div>
+    <div class="metric"><span>Context</span><b data-k="ctx">–</b></div>
     <div class="bar"><i data-k="ctxbar"></i><em title="Older results get shortened here"></em></div>
-    <div class="metric"><span>Voice</span><b data-k="voice">—</b></div>
   </section>
   <section class="hp bl" aria-label="The team">
-    <header><i class="dot"></i><span class="tag">TEAM</span><span class="ttl">Activity</span></header>
+    <header><span class="ttl">Team</span><span class="sub" data-k="session"></span></header>
     <div class="stats">
       <div><b data-k="active">0</b><small>working</small></div>
       <div><b data-k="done">0</b><small>done</small></div>
@@ -68,14 +61,13 @@ const TEMPLATE = `
       <div><b data-k="appr">0</b><small>need you</small></div>
     </div>
     <dl class="kv">
-      <dt>Mindspace</dt><dd data-k="teammem">—</dd>
-      <dt>Running</dt><dd data-k="session">—</dd>
-      <dt>Disk free</dt><dd data-k="disk">—</dd>
+      <dt>Mindspace uses</dt><dd data-k="teammem">–</dd>
+      <dt>Disk free</dt><dd data-k="disk">–</dd>
     </dl>
   </section>
-  <section class="hp br" aria-label="Live feed">
-    <header><i class="dot rec"></i><span class="tag">FEED</span><span class="ttl">Live</span></header>
-    <ol class="feed" data-k="feed"><li class="idle">Waiting for the team…</li></ol>
+  <section class="hp br" aria-label="Activity">
+    <header><span class="ttl">Activity</span></header>
+    <ol class="feed" data-k="feed"><li class="idle">Nothing running.</li></ol>
   </section>`;
 
 class Hud {
@@ -88,7 +80,7 @@ class Hud {
     mapEl.appendChild(this.el);
     this.k = (key) => this.el.querySelector(`[data-k="${key}"]`);
     this.speeds = []; this.tasks = new Map(); this.waiting = new Set(); this.steps = 0; this.feed = [];
-    this.sys = null; this.polledAt = 0;
+    this.sys = null; this.polledAt = 0; this.hosted = "";      // the service that runs the model, if it isn't this computer
     this.on = localStorage.getItem("hud") !== "off";
     this.el.hidden = !this.on;
     new ResizeObserver(() => this.fit()).observe(mapEl);
@@ -107,7 +99,7 @@ class Hud {
   /** Full, compact or minimal, by how much room the map has. */
   fit() {
     const { width: w, height: h } = this.map.getBoundingClientRect();
-    this.el.dataset.size = w >= 980 && h >= 640 ? "full" : w >= 760 && h >= 470 ? "compact" : "mini";
+    this.el.dataset.size = w >= 960 && h >= 600 ? "full" : w >= 760 && h >= 430 ? "compact" : w >= 560 ? "mini" : "none";
     this.drawSparks();
   }
 
@@ -141,13 +133,13 @@ class Hud {
       }
       case "task": this.tasks.set(ev.id, ev.status); break;
       case "approval": if (ev.status === "pending") this.waiting.add(ev.id); else this.waiting.delete(ev.id); break;
-      case "tool": if (ev.phase === "start") this.log(ev, ev.agent, `${ev.tool} ${this.argText(ev.args)}`); break;
+      case "tool": if (ev.phase === "start") this.log(ev, ev.agent, `${toolDoing(ev.tool)}  ${toolArg(ev.args, 40)}`); break;
       case "msg":
-        if (ev.kind === "delegate") this.log(ev, ev.frm, `→ ${ev.to}  task #${ev.task}`);
-        else if (ev.kind === "tell") this.log(ev, ev.frm, `→ ${ev.to}  message #${ev.task}`);
-        else if (ev.kind === "report") this.log(ev, ev.frm, `⇢ ${ev.to}  report #${ev.task}`);
+        if (ev.kind === "delegate") this.log(ev, ev.frm, `Gave ${ev.to} a task`);
+        else if (ev.kind === "tell") this.log(ev, ev.frm, `Told ${ev.to} more`);
+        else if (ev.kind === "report") this.log(ev, ev.frm, `Reported to ${ev.to}`);
         break;
-      case "user": this.log(ev, "You", `“${ev.text.slice(0, 40)}${ev.text.length > 40 ? "…" : ""}”`); break;
+      case "user": this.log(ev, "You", ev.text); break;
       case "stopped": this.log(ev, "Stop", ev.reason || "everything stopped"); break;
       default: return;
     }
@@ -155,18 +147,10 @@ class Hud {
     else { clearTimeout(this.replayT); this.replayT = setTimeout(() => this.renderTeam(), 50); }   // once, after the replay
   }
 
-  argText(args) {
-    if (!args || typeof args !== "object") return "";
-    const key = ARG_KEYS.find((k) => typeof args[k] === "string" && args[k]) || Object.keys(args).find((k) => typeof args[k] === "string");
-    let v = key ? args[key] : "";
-    v = v.replace(/^https?:\/\/(www\.)?/, "");
-    return v.length > 38 ? v.slice(0, 37) + "…" : v;
-  }
-
   log(ev, who, text) {
     const t = ev.ts ? new Date(ev.ts * 1000) : new Date();
-    this.feed.push({ time: t.toTimeString().slice(0, 8), who, text });
-    if (this.feed.length > 7) this.feed.shift();
+    this.feed.push({ time: t.toTimeString().slice(0, 5), who, text });
+    if (this.feed.length > 6) this.feed.shift();
   }
 
   // ── drawing ─────────────────────────────────────────────────────────────────────────────
@@ -174,20 +158,22 @@ class Hud {
     const s = this.sys;
     if (!s) return;
     const cores = (s.p_cores || 0) + (s.e_cores || 0);
-    this.k("host").textContent = s.host;
-    this.k("chip").textContent = [s.chip, cores && `${cores}-core CPU`, s.gpu_cores && `${s.gpu_cores}-core GPU`, `${fmtGB(s.mem_total)} GB`]
-      .filter(Boolean).join(" · ");
-    this.setGauge("cpu", s.cpu, `load ${s.load?.[0] ?? "—"}`);
+    const chip = this.k("chip");
+    chip.textContent = [s.chip, `${fmtGB(s.mem_total).replace(".0", "")} GB`].filter(Boolean).join(", ");
+    chip.title = [cores && `${cores}-core CPU`, s.gpu_cores && `${s.gpu_cores}-core GPU`].filter(Boolean).join(", ");
+    this.setGauge("cpu", s.cpu, `load ${s.load?.[0]?.toFixed(1) ?? "–"}`);
     this.setGauge("gpu", s.gpu, s.gpu_mem != null ? `${fmtGB(s.gpu_mem)} GB` : "");
-    this.setGauge("mem", s.mem_pct, `${fmtGB(s.mem_used)} / ${fmtGB(s.mem_total)} GB`);
+    this.setGauge("mem", s.mem_pct, `${fmtGB(s.mem_used)} GB`);
     const bars = this.k("cores");
     if (bars.childElementCount !== s.per_core.length) bars.replaceChildren(...s.per_core.map(() => document.createElement("i")));
     s.per_core.forEach((v, i) => { const b = bars.children[i]; b.style.setProperty("--v", `${Math.max(4, v)}%`); b.className = heat(v); });
     this.kv("thermal", s.thermal, STATE_HEAT[s.thermal]);
+    const heatRow = this.k("thermal");                       // not every computer reports heat, or its graphics card
+    heatRow.hidden = heatRow.previousElementSibling.hidden = s.thermal === "unknown";
+    this.el.querySelector('[data-g="gpu"]').hidden = WINDOWS && s.gpu == null;
     this.kv("pressure", s.pressure, STATE_HEAT[s.pressure]);
     this.kv("swap", `${fmtGB(s.swap_used)} GB`, s.swap_used > 2 * GB ? "warm" : "");
-    this.kv("load", (s.load || []).map((x) => x.toFixed(2)).join(" · "));
-    this.kv("net", `↓ ${fmtRate(s.net_in)}  ↑ ${fmtRate(s.net_out)}`);
+    this.kv("net", `↓ ${fmtRate(s.net_in)}   ↑ ${fmtRate(s.net_out)}`);
     this.kv("teammem", `${fmtGB(s.team_mem)} GB`);
     this.kv("disk", `${fmtGB(s.disk_free)} GB`);
     this.renderModels();
@@ -199,7 +185,7 @@ class Hud {
   setGauge(key, v, sub) {
     const g = this.el.querySelector(`[data-g="${key}"]`);
     const has = typeof v === "number";
-    g.querySelector("b").textContent = has ? Math.round(v) : "--";
+    g.querySelector("b").textContent = has ? Math.round(v) : "–";
     g.querySelector(".arc").style.strokeDashoffset = `${157.08 * (1 - (has ? Math.min(100, v) : 0) / 100)}`;
     g.className = `gauge g-${key} ${has ? heat(v) : ""}`;
     this.k(`${key}-sub`).textContent = sub || "";
@@ -209,16 +195,20 @@ class Hud {
 
   renderModels() {
     const s = this.sys, box = this.k("models");
-    if (!s.models?.length) { box.innerHTML = `<div class="none">No model in memory. The first reply loads one.</div>`; return; }
+    if (!s.models?.length) {
+      const none = document.createElement("div"); none.className = "none";
+      none.textContent = this.hosted ? `Runs at ${this.hosted}, so it uses none of this ${OS.pc}'s memory.` : "None loaded yet. The first message loads one.";
+      box.replaceChildren(none); return;
+    }
     box.replaceChildren(...s.models.map((m) => {
       const row = document.createElement("div"); row.className = "model";
       const name = m.name.replace(/^[^/]+\//, "").replace(/:latest$/, "");
       const pct = Math.min(100, (m.vram || m.size) / s.mem_total * 100);
       row.innerHTML = `<div class="mn"><b></b><span></span></div><div class="bar"><i style="width:${pct.toFixed(1)}%"></i></div>
         <div class="mm"><span></span><span class="exp"></span></div>`;
-      row.querySelector("b").textContent = name;
-      row.querySelector(".mn span").textContent = [m.params, m.quant].filter(Boolean).join(" · ");
-      row.querySelector(".mm span").textContent = `${fmtGB(m.vram || m.size)} GB in memory`;
+      row.querySelector("b").textContent = name; row.title = [m.name, m.quant].filter(Boolean).join(", ");
+      row.querySelector(".mn span").textContent = m.params || "";
+      row.querySelector(".mm span").textContent = `${fmtGB(m.vram || m.size)} GB`;
       row.querySelector(".exp").dataset.left = m.expires_in ?? "";
       return row;
     }));
@@ -226,17 +216,17 @@ class Hud {
 
   renderBrain() {
     const avg = this.speeds.length ? this.speeds.slice(-5).reduce((a, b) => a + b, 0) / Math.min(5, this.speeds.length) : null;
-    this.kv("tps", avg ? `${avg.toFixed(0)} tok/s` : "—");
-    this.kv("ttft", this.firstWord ? `${(this.firstWord / 1000).toFixed(2)} s` : "—");
+    this.kv("tps", avg ? `${avg.toFixed(0)} tok/s` : "–");
+    this.kv("ttft", this.firstWord ? `${(this.firstWord / 1000).toFixed(2)} s` : "–");
     const lim = this.sys?.ctx_limit;
     if (this.ctxUse && lim) {
       const pct = this.ctxUse.tokens / lim * 100;
-      this.kv("ctx", `${fmtK(this.ctxUse.tokens)} / ${fmtK(lim)}  ${this.ctxUse.agent}`, pct > 85 ? "hot" : pct > 55 ? "warm" : "");
+      this.kv("ctx", `${fmtK(this.ctxUse.tokens)} of ${fmtK(lim)}`, pct > 85 ? "hot" : pct > 55 ? "warm" : "");
       const b = this.k("ctxbar"); b.style.width = `${Math.min(100, pct).toFixed(1)}%`; b.className = pct > 85 ? "hot" : pct > 55 ? "warm" : "";
-    } else this.kv("ctx", this.ctxUse ? fmtK(this.ctxUse.tokens) + " tokens" : "—");
+    } else this.kv("ctx", this.ctxUse ? fmtK(this.ctxUse.tokens) + " tokens" : "–");
     const fa = this.opts.voiceFirstAudio?.(), st = this.sys?.voice;
-    const word = { ready: "● ready", stopped: "standby", starting: "starting…", error: "error" }[st] || st;
-    this.kv("voice", st ? `${word}${fa ? `  ·  first audio ${fa} ms` : ""}` : "—", st === "ready" ? "ok" : st === "error" ? "hot" : "");
+    const word = { ready: "Voice ready", stopped: "", starting: "Voice starting", error: "Voice error" }[st] || "";
+    this.kv("voice", word && fa ? `Voice ${fa} ms` : word, `sub${st === "error" ? " hot" : ""}`);
   }
 
   renderTeam() {
@@ -248,10 +238,11 @@ class Hud {
     const list = this.k("feed");
     if (this.feed.length) list.replaceChildren(...this.feed.map((f) => {
       const li = document.createElement("li");
-      li.innerHTML = `<time></time><b></b><span></span>`;
-      li.querySelector("time").textContent = f.time;
-      const who = li.querySelector("b"); who.textContent = f.who.toUpperCase(); who.style.color = this.opts.colorOf?.(f.who) || "";
+      li.innerHTML = `<i class="tint"></i><span></span><time></time>`;
+      li.title = `${f.who}: ${f.text}`;
+      li.querySelector("i").style.setProperty("--c", this.opts.colorOf?.(f.who) || "");
       li.querySelector("span").textContent = f.text;
+      li.querySelector("time").textContent = f.time;
       return li;
     }));
     this.renderBrain();
@@ -263,8 +254,7 @@ class Hud {
     const s = this.sys;
     if (!s) return;
     const since = (performance.now() - this.polledAt) / 1000;
-    this.kv("uptime", fmtDur(Date.now() / 1000 - s.boot_time));
-    this.kv("session", fmtDur(s.server_up_s + since));
+    this.kv("session", `Running ${fmtDur(s.server_up_s + since)}`, "sub");
     for (const e of this.el.querySelectorAll(".exp")) {
       const left = e.dataset.left === "" ? null : Number(e.dataset.left) - since;
       e.textContent = left == null ? "" : left > 0 ? `unloads in ${fmtDur(left)}` : "unloading";
@@ -274,9 +264,9 @@ class Hud {
   drawSparks() {
     const s = this.sys;
     if (!s || this.el.hidden) return;
-    this.spark("sys", [[s.history.cpu, "#6ee7ff"], [s.history.gpu, "#b98cff"], [s.history.mem, "#ffd27a"]], 100);
+    this.spark("sys", [[s.history.cpu, "#86c5ff"], [s.history.gpu, "#b7a2ff"], [s.history.mem, "#efca90"]], 100);
     const top = Math.max(10, ...this.speeds) * 1.15;
-    this.spark("tps", [[this.speeds, "#6ee7ff"]], top);
+    this.spark("tps", [[this.speeds, "#b7a2ff"]], top);
   }
 
   spark(key, series, top) {
@@ -286,15 +276,14 @@ class Hud {
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     const g = c.getContext("2d");
     g.clearRect(0, 0, W, H);
-    g.strokeStyle = "rgba(110,231,255,0.08)"; g.lineWidth = 1;
-    for (let i = 1; i < 4; i++) { const y = Math.round(H * i / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    g.fillStyle = "rgba(255,255,255,0.09)"; g.fillRect(0, H - 1, W, 1);
     for (const [vals, col] of series) {
       if (!vals || vals.length < 2) continue;
       const n = 80, x0 = W - (vals.length - 1) * (W / (n - 1));
       const pt = (v, i) => [x0 + i * (W / (n - 1)), H - 2 - (Math.min(top, v) / top) * (H - 4)];
       g.beginPath(); vals.forEach((v, i) => { const [x, y] = pt(v, i); i ? g.lineTo(x, y) : g.moveTo(x, y); });
-      const grad = g.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, col + "55"); grad.addColorStop(1, col + "00");
-      g.lineWidth = 1.4 * d; g.strokeStyle = col; g.shadowColor = col; g.shadowBlur = 6 * d; g.stroke(); g.shadowBlur = 0;
+      const grad = g.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, col + "3a"); grad.addColorStop(1, col + "00");
+      g.lineWidth = 1.3 * d; g.lineJoin = "round"; g.strokeStyle = col; g.stroke();
       g.lineTo(pt(0, vals.length - 1)[0], H); g.lineTo(x0, H); g.closePath(); g.fillStyle = grad; g.globalAlpha = 0.5; g.fill(); g.globalAlpha = 1;
       const [lx, ly] = pt(vals[vals.length - 1], vals.length - 1);
       g.fillStyle = col; g.beginPath(); g.arc(lx - 1, ly, 2 * d, 0, Math.PI * 2); g.fill();

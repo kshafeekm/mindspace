@@ -10,6 +10,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 
+from .. import host
 from ..config import TEAM_FILE
 
 COLORS = ["#7aa2ff", "#ff9e64", "#9ece6a", "#bb9af7", "#7dcfff", "#e0af68", "#f7768e", "#73daca"]
@@ -29,6 +30,9 @@ class Profile:
     color: str = "#7aa2ff"
     max_steps: int = 30
 
+    def __post_init__(self) -> None:
+        self.skills = ["computer" if s == "mac" else s for s in self.skills]      # its name before Windows was supported
+
     def public(self) -> dict:
         return asdict(self)
 
@@ -39,8 +43,8 @@ SUGGESTED = [
             "Talks with you, works out what you want, hands each job to the right teammate and tells you how it went.",
             "Calm, courteous and precise, with a touch of dry wit. Speaks in short, clear sentences.", [], think="low", color="#e9e4ff"),
     Profile("jarvys", "Jarvys", "specialist",
-            "Operates the Mac: opens apps, clicks, types, uses menus and shortcuts, works with files.",
-            "Dry, efficient and quietly witty.", ["mac", "files"], color="#7aa2ff"),
+            f"Operates the {host.COMPUTER}: opens apps, clicks, types, uses menus and shortcuts, works with files.",
+            "Dry, efficient and quietly witty.", ["computer", "files"], color="#7aa2ff"),
     Profile("edyth", "Edyth", "specialist",
             "The web expert: searches, reads pages, compares, fills in forms in her own browser.",
             "Sharp and curious; gets to the point.", ["browser"], color="#ff9e64"),
@@ -61,14 +65,14 @@ class Team:
     @classmethod
     def load(cls) -> Team:
         try:
-            raw = json.loads(TEAM_FILE.read_text())
+            raw = json.loads(TEAM_FILE.read_text(encoding="utf-8"))
             known = set(Profile.__dataclass_fields__)
             return cls([Profile(**{k: v for k, v in m.items() if k in known}) for m in raw])
         except (OSError, ValueError, TypeError):
             return cls([Profile(**asdict(p)) for p in SUGGESTED])
 
     def save(self) -> None:
-        TEAM_FILE.write_text(json.dumps([m.public() for m in self.members], indent=2))
+        TEAM_FILE.write_text(json.dumps([m.public() for m in self.members], indent=2), encoding="utf-8")
 
     @property
     def lead(self) -> Profile:

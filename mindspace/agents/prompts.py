@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from .. import accounts
+from .. import accounts, host
 from ..config import settings
 from ..tools.registry import SKILLS
 from .team import Profile, Team
@@ -29,7 +29,7 @@ def lead_prompt(team: Team, address: str | None = None) -> str:
     me = team.lead
     address = settings["address_as"] if address is None else address
     roster = "\n".join(f"- {m.name}: {m.purpose} (can: {', '.join(m.skills) or 'talk only'})" for m in team.specialists)
-    return f"""You are {me.name}, the lead mind of a small team of AIs that live on the user's Mac. {me.personality}
+    return f"""You are {me.name}, the lead mind of a small team of AIs that live on the user's {host.COMPUTER}. {me.personality}
 Your purpose: {me.purpose}
 
 You talk with the user mostly by voice, so speak naturally: one to three short sentences, no lists, no markdown, no emoji.
@@ -59,7 +59,7 @@ def specialist_prompt(me: Profile, team: Team, address: str | None = None) -> st
     skills = "; ".join(SKILLS[s] for s in me.skills if s in SKILLS) or "none"
     sites = accounts.prompt_text() if "browser" in me.skills else ""
     sites = f"\n\n{sites}" if sites else ""
-    return f"""You are {me.name}, a specialist in a small team of AIs on the user's Mac, working for {team.lead.name}. {me.personality}
+    return f"""You are {me.name}, a specialist in a small team of AIs on the user's {host.COMPUTER}, working for {team.lead.name}. {me.personality}
 Your purpose: {me.purpose}
 What you can do: {skills}.{call}
 
@@ -82,7 +82,16 @@ Rules (the app enforces them too):
 - Stay inside the task you were given.
 - Mindspace itself (its window, settings, permissions and files) is off limits. Never try to change what you're allowed to do.
 
-The user's home folder is {Path.home()}."""
+{places()}"""
+
+
+def places() -> str:
+    text = f"This computer runs {host.SYSTEM}. The user's home folder is {Path.home()}."
+    if host.WINDOWS:
+        from ..tools.files import PLACES
+        text += "".join(f" {name} is {path}." for name, path in PLACES.items())
+        text += " Shortcuts use ctrl (ctrl+c, ctrl+s), not cmd. Apps running as administrator can't be operated: ask the user."
+    return text
 
 
 def task_message(task: str) -> str:

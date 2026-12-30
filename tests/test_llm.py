@@ -167,3 +167,47 @@ def test_to_anthropic_merges_tool_results_and_images():
     assert msgs[3]["content"] is raw                                             # thinking/tool blocks go back unchanged
     last = msgs[4]["content"]
     assert [b["type"] for b in last] == ["tool_result", "image", "text"]
+
+
+def test_claude_skips_thinking_from_a_conversation_that_was_shortened():
+    import anthropic
+    import httpx2
+    seen = []
+
+    def handler(req):
+        seen.append((json.loads(req.content), req.headers.get("anthropic-beta", "")))
+        if "thinking" not in seen[-1][0]:
+            return httpx2.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message":
+                "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block."}})
+        msg = {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6", "content": [],
+               "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 30, "output_tokens": 1}}
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=_anthropic_sse([
+            {"type": "message_start", "message": msg}, {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Done."}}, {"type": "content_block_stop", "index": 0},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 2}}, {"type": "message_stop"}]))
+
+    p = AnthropicAPI("sk-test")
+    p.client = anthropic.AsyncAnthropic(api_key="sk-test", max_retries=0, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    raw = [{"type": "thinking", "thinking": "", "signature": "sig"}, {"type": "tool_use", "id": "t1", "name": "open_app", "input": {}}]
+    history = [Message("user", "go"), Message("assistant", "", tool_calls=[ToolCall("t1", "open_app", {})], raw=raw, raw_provider="anthropic"),
+               Message("tool", "(shortened)", tool_call_id="t1")]
+    assert run(p.chat("claude-opus-5-6", history, TOOLS)).content == "Done."
+    assert len(seen) == 2 and seen[1][0]["thinking"]["block_binding"] == {"prefix_mismatch_behavior": "drop_block"}
+    assert "thinking-binding-controls" in seen[1][1] and "server-side-fallback" in seen[1][1]
+    assert seen[1][0]["messages"][1]["content"] == raw          # a turn still in progress goes back whole
+    run(p.chat("claude-opus-5-6", history, TOOLS))
+    assert len(seen) == 3                                       # known now, so it isn't refused a second time
+
+
+def test_claude_without_a_key_says_what_to_do(monkeypatch, tmp_path):
+    import pytest
+
+    from mindspace.llm import ProviderError
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    p = AnthropicAPI()
+    for ask in (p.models(), p.chat("claude-opus-5-6", [Message("user", "hi")])):
+        with pytest.raises(ProviderError, match="needs an API key|isn't set up"):
+            run(ask)

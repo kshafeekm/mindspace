@@ -1,4 +1,4 @@
-"""API keys, kept in the macOS Keychain (service "mindspace", one entry per provider).
+"""API keys, kept in the macOS Keychain or Windows Credential Manager (service "mindspace", one entry per provider).
 
 They never touch settings.json, logs or the repo, and the UI only ever learns whether a key is set.
 """

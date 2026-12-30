@@ -1,5 +1,5 @@
 """Paths and settings. Settings live in data/settings.json (never committed); API keys don't live
-there at all: they go to the macOS Keychain (see secrets.py)."""
+there at all: they go to the macOS Keychain or Windows Credential Manager (see secrets.py)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import copy
 import json
 import os
 from pathlib import Path
+
+from .services import default_providers
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
@@ -34,20 +36,14 @@ DEFAULTS: dict = {
     "setup_done": False,
     # How the team addresses you: "Sir", "Ma'am", "Boss", your name… Empty = no title, just "you".
     "address_as": "",
-    "providers": {
-        "ollama": {"kind": "ollama", "label": "Ollama (on this Mac)", "base_url": "http://127.0.0.1:11434", "num_ctx": 32768},
-        "anthropic": {"kind": "anthropic", "label": "Anthropic (Claude)"},
-        "openai": {"kind": "openai", "label": "OpenAI", "base_url": "https://api.openai.com/v1"},
-        "openrouter": {"kind": "openai", "label": "OpenRouter", "base_url": "https://openrouter.ai/api/v1"},
-        "lmstudio": {"kind": "openai", "label": "LM Studio (on this Mac)", "base_url": "http://127.0.0.1:1234/v1"},
-    },
+    "providers": default_providers(),       # see services.py
     # The model every AI uses unless its profile picks another one.
     "default_model": {"provider": "ollama", "model": ""},
     "voice": {
-        # any OpenAI-compatible /audio/transcriptions. language: the one you speak (e.g. "en"); speech
+        # Any service in services.py that can listen, or your own OpenAI-compatible one. language: the one you speak (e.g. "en"); speech
         # that's clearly in another script (background TV, people nearby) is then ignored. "" = any.
         "stt": {"provider": "ollama", "model": "gemma4:e2b", "language": ""},
-        "tts": {"engine": "auto", "voice_home": _default_voice_home(), "openai_voice": "alloy"},
+        "tts": {"engine": "auto", "voice_home": _default_voice_home()},
         "hear_team": False,     # also speak what the AIs say to each other
     },
     "safety": {
@@ -73,14 +69,14 @@ class Settings:
 
     def _load(self) -> dict:
         try:
-            saved = json.loads(SETTINGS_FILE.read_text())
+            saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             saved = {}
         return _merge(DEFAULTS, saved)
 
     def save(self) -> None:
         tmp = SETTINGS_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=2))
+        tmp.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
         tmp.replace(SETTINGS_FILE)
 
     def update(self, patch: dict) -> dict:

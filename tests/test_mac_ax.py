@@ -30,6 +30,6 @@ def test_menus_by_path():
 
 
 def test_line_breaks_stay_visible_in_text_areas():
-    from mindspace.tools.mac_ax import _clip
+    from mindspace.tools.snapshot import clip as _clip
     assert _clip("Cool air\nLED light\nNo fan\n", 300, lines=True) == "Cool air ⏎ LED light ⏎ No fan"
     assert _clip("a  b\nc") == "a b c"

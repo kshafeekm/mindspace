@@ -1,12 +1,8 @@
-"""Mouse and keyboard, as synthetic events, plus the Guard that keeps you in charge.
+"""Mouse and keyboard on macOS, as synthetic events.
 
-Every event Mindspace posts is tagged, so the Guard can tell your hands from the AI's:
-  - you press Esc twice quickly  → everything stops (the same gesture fast computer-use agents use)
-  - you move the mouse or type   → the AI waits until you've been still for a moment before its
-                                   next click or keystroke, instead of fighting you for the cursor.
-After a click the pointer goes back where you left it.
-
-Posting events needs the Accessibility permission; watching them needs Input Monitoring.
+Every event Mindspace posts is tagged, so the guard (see guard.py) can tell your hands from the AI's.
+After a click the pointer goes back where you left it. Posting events needs the Accessibility
+permission; watching them needs Input Monitoring.
 """
 
 from __future__ import annotations
@@ -14,9 +10,10 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from collections import deque
 
 import Quartz
+
+from .guard import BaseGuard
 
 MAGIC = 0x4D696E64   # "Mind": marks our own events
 
@@ -127,17 +124,13 @@ def key(combo: str) -> None:
     time.sleep(0.02)
 
 
-class Guard:
+class Guard(BaseGuard):
     """Watches real input on its own thread. Needs Input Monitoring; without it, Mindspace still runs
     and the Stop button and voice "stop" still work."""
 
     def __init__(self) -> None:
-        self.last_real = 0.0
-        self._esc: deque[float] = deque(maxlen=2)
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._on_kill = None
+        super().__init__()
         self._tap = None
-        self.active = False
 
     def start(self, loop: asyncio.AbstractEventLoop, on_kill) -> bool:
         if self.active:
@@ -176,23 +169,8 @@ class Guard:
         now = time.monotonic()
         self.last_real = now
         if etype == Quartz.kCGEventKeyDown and Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode) == 53:
-            self._esc.append(now)
-            if len(self._esc) == 2 and self._esc[1] - self._esc[0] < 0.7:
-                self._esc.clear()
-                if self._loop and self._on_kill:
-                    self._loop.call_soon_threadsafe(self._on_kill)
+            self._escape(now)
         return event
-
-    async def wait_until_idle(self, agent: str, idle: float = 1.2, max_wait: float = 120) -> None:
-        if time.monotonic() - self.last_real >= idle:
-            return
-        from ..events import bus
-        bus.publish("agent", agent=agent, state="waiting", detail="Waiting: you're using the mouse or keyboard")
-        waited = 0.0
-        while time.monotonic() - self.last_real < idle and waited < max_wait:
-            await asyncio.sleep(0.2)
-            waited += 0.2
-        bus.publish("agent", agent=agent, state="acting", detail="")
 
 
 guard = Guard()

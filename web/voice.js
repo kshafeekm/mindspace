@@ -1,20 +1,24 @@
 /* Mindspace — voice: talk to the team, hear each AI in its own voice, talk over it to interrupt.
-   (Ported from Emlin Labs' voice mode.)
 
+   There's nothing to press between turns:
    1. The microphone runs all the time. Every 20 ms the page measures how loud it is against the
-      room's background noise (voice activity detection). A few loud frames mean you started
-      talking; 0.8 s of quiet means you finished.
-   2. What you said is resampled to 16 kHz and transcribed on the server (Ollama, by default).
-   3. The text goes to the lead AI. As its reply streams in, each finished sentence is spoken in
+      room's background noise (voice activity detection). A few loud frames mean you started talking.
+   2. While you talk, what you've said so far is transcribed about once a second (on the server, with
+      Ollama by default) and shown as you go. A hosted service is only asked when you pause.
+   3. At a short pause (0.3 s) your words are transcribed at once, while the page keeps listening. If they
+      read as finished, your turn ends after half a second of quiet. If they stop mid-sentence ("remind me
+      to…"), it waits longer. The transcript is ready by then, so nothing is waited for twice.
+   4. The text goes to the lead AI. As its reply streams in, each finished sentence is spoken in
       the lead's voice and plays while it's still being made, through a light "AI" finish.
-   4. Start talking while it speaks and everything stops at once: the audio, the voice server's
+   5. Start talking while it speaks and everything stops at once: the audio, the voice server's
       current line, and the lead's reply. That's the barge-in.
    No microphone? Voice mode still speaks the replies to what you type ("nomic"), and picks up a
    microphone (AirPods, an iPhone, USB) the moment one is connected. */
 "use strict";
 
 const VAD = {
-  start: [6, 8], barge: [10, 14], endFrames: 40, prerollFrames: 25, minVoiced: 10, maxFrames: 1500,
+  start: [6, 8], barge: [10, 14], prerollFrames: 25, minVoiced: 10, maxFrames: 1500,
+  peekFrames: 15, endFrames: { done: 25, unsure: 40, unfinished: 65 }, partialEvery: 45,      // 20 ms each
   onDb: 12, offDb: 8, bargeDb: 18, minDb: -50, bargeMinDb: -40,
 };
 
@@ -31,6 +35,17 @@ class MindTap extends AudioWorkletProcessor {
   }
 }
 registerProcessor("mind-tap", MindTap);`;
+
+/** Does this read like a finished thought? "unfinished" when it stops on a word that needs another one.
+    Some words only count without a full stop: "turn it on." is finished, "put it on" may not be. */
+const NEEDS_MORE = /\b(a|an|the|my|your|his|her|their|our|and|or|but|so|because|if|when|while|which|to|for|of|with|from|into|than|um+|uh+|er+|can you|could you|i want|i need)[\s,.…-]*$/i;
+const MAY_NEED_MORE = /\b(in|on|at|by|about|as|is|are|was|do|does|did|this|that|these|who|what|how|why|where|whether|like|then|also|between|please|tell me)\s*$/i;
+function ending(text) {
+  const t = (text || "").trim();
+  if (!t) return "unsure";
+  if (/(,|…|\.\.\.|-)$/.test(t) || NEEDS_MORE.test(t) || MAY_NEED_MORE.test(t)) return "unfinished";
+  return /[.!?。！？]["'”’)]*$/.test(t) ? "done" : "unsure";
+}
 
 const vsleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -87,7 +102,8 @@ function roomImpulse(ctx, rt60 = 0.55) {
 }
 
 class VoiceMode {
-  /** hooks: status(state, detail), level(0..1, agent), utterance(text), bargeIn(), toast(msg, kind) */
+  /** hooks: status(state, detail), level(0..1, agent), utterance(text), bargeIn(), toast(msg, kind),
+      heard(text, final) as your words come in, line(text, agent) as each sentence starts to play */
   constructor(hooks) {
     this.hooks = hooks;
     this.on = false; this.state = "off";
@@ -96,45 +112,63 @@ class VoiceMode {
     this.queue = []; this.replyOpen = false; this.replyAgent = ""; this.pending = ""; this.inFence = false; this.codeNoted = false;
     this.playing = new Set(); this.nextTime = 0; this.epoch = 0; this.ttsAbort = null; this.pumping = false;
     this.micLevel = 0; this.current = ""; this.speakingAgent = "";
+    this.muted = false; this.sttLocal = false; this.voiceReady = false; this.guess = null; this.partialAt = 0; this.partialBusy = false; this.turn = 0;
   }
 
   setState(state, detail) { this.state = state; this.hooks.status?.(state, detail); }
 
   async start() {
     this.ctx = new AudioContext({ latencyHint: "interactive" });   // inside the click, so it may play sound
-    this.on = true;
-    this.setState("starting", "Checking the voices…");
+    this.on = true; this.muted = false; this.voiceReady = false;
+    this.setState("starting", "Waiting for the microphone");
     try {
-      let st = await (await fetch("/api/voice/status")).json();
-      if (st.gust_installed && st.gust !== "ready") {
-        const t0 = Date.now();
-        st = await postJSON("/api/voice/start", {});
-        while (this.on && st.gust !== "ready" && st.gust !== "error") {
-          this.setState("starting", `Starting the voice server… ${Math.round((Date.now() - t0) / 1000)} s (up to a minute)`);
-          await vsleep(1000);
-          st = await (await fetch("/api/voice/status")).json();
-        }
-        if (st.gust === "error") this.hooks.toast?.(`Gust didn't start (${st.gust_error}). Using the Mac's own voices.`, "error");
-      }
-      if (!this.on) return;
       this.buildOutput();
       const url = URL.createObjectURL(new Blob([TAP_WORKLET], { type: "text/javascript" }));
       await this.ctx.audioWorklet.addModule(url);
       URL.revokeObjectURL(url);
       await this.ctx.resume();
       this.meter();
+      this.prepareVoices();                                         // you can talk while they load
       navigator.mediaDevices?.addEventListener("devicechange", this.onDevices);
-      this.setState("starting", "Waiting for the microphone…");
       this.opening = true;
       try { await this.openMic(); }
       catch (e) { if (e.name !== "NotFoundError" && e.name !== "TypeError") throw e; }
       finally { this.opening = false; }
-      if (this.on) this.setState(this.stream ? "listening" : "nomic");
+      if (this.on && this.state === "starting") this.rest();
     } catch (e) {
       const msg = e.name === "NotAllowedError" ? "Microphone access is blocked. Allow it for 127.0.0.1 in the browser's site settings." : e.message;
       this.release();
       this.setState("error", msg);
     }
+  }
+
+  /** Start the voice server if it isn't running, and load the speech-to-text model. */
+  async prepareVoices() {
+    try {
+      let st = await postJSON("/api/voice/start", {});
+      this.sttLocal = !!st.stt_local;
+      while (this.on && st.gust_installed && !["ready", "error"].includes(st.gust)) {
+        await vsleep(1000);
+        st = await (await fetch("/api/voice/status")).json();
+      }
+      if (!this.on) return;
+      if (st.gust_installed && st.gust === "error") this.hooks.toast?.(`Gust didn't start (${st.gust_error}). Using the ${OS.name} voices.`, "error");
+    } catch (e) { if (this.on) this.hooks.toast?.(`Voice: ${e.message}`, "error"); }
+    this.voiceReady = true;
+    if (this.on && ["listening", "nomic"].includes(this.state)) this.rest();
+  }
+
+  /** Back to waiting for you. */
+  rest(detail) {
+    this.setState(!this.stream ? "nomic" : this.muted ? "muted" : "listening",
+      detail || (this.voiceReady ? "" : "The voices are still loading. You can start talking."));
+  }
+
+  mute(on) {
+    this.muted = on; this.micLevel = 0;
+    if (this.inSpeech) { this.inSpeech = false; this.utter = []; this.guess = null; this.turn++; this.hooks.heard?.("", true); }
+    this.recent = []; this.preroll = [];
+    if (["listening", "hearing", "muted"].includes(this.state)) this.rest();
   }
 
   async openMic() {
@@ -158,7 +192,8 @@ class VoiceMode {
     [this.mic, this.tap, this.tapMute].forEach((n) => n.disconnect());
     this.stream = this.mic = this.tap = this.tapMute = null;
     this.inSpeech = false; this.utter = []; this.recent = []; this.preroll = []; this.micLevel = 0;
-    if (this.on && ["listening", "hearing"].includes(this.state)) this.setState("nomic");
+    this.guess = null; this.turn++;
+    if (this.on && ["listening", "hearing", "muted"].includes(this.state)) this.setState("nomic");
   }
 
   onDevices = async () => {
@@ -168,7 +203,7 @@ class VoiceMode {
       await this.openMic();
       if (this.stream) {
         this.hooks.toast?.("Microphone connected: the team is listening.");
-        if (this.state === "nomic") this.setState("listening");
+        if (this.state === "nomic") this.rest();
       }
     } catch (e) {
       if (e.name === "NotAllowedError" && this.on) this.setState("nomic", "Microphone access is blocked for 127.0.0.1.");
@@ -188,7 +223,7 @@ class VoiceMode {
 
   // ── listening ──────────────────────────────────────────────────────────────
   onFrame(f) {
-    if (!this.on) return;
+    if (!this.on || this.muted) return;
     let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
     const db = 10 * Math.log10(sum / f.length + 1e-12);
     const talking = this.isSpeaking();
@@ -196,7 +231,9 @@ class VoiceMode {
       this.floor = db < this.floor ? 0.8 * this.floor + 0.2 * db : 0.995 * this.floor + 0.005 * db;
       this.floor = Math.min(-30, Math.max(-80, this.floor));
     }
-    this.micLevel = Math.max(0, Math.min(1, (db - this.floor) / 30));
+    // How loud, for the waveform: from the room's quiet up to the loudest you've been lately, whatever the microphone.
+    this.top = Math.max(db, (this.top ?? -40) - 0.03, this.floor + 24);
+    this.micLevel = Math.max(0, (db - this.floor) / (this.top - this.floor)) ** 2;
     if (!this.inSpeech) {
       this.preroll.push(f); if (this.preroll.length > VAD.prerollFrames) this.preroll.shift();
       const loud = db > Math.max(this.floor + (talking ? VAD.bargeDb : VAD.onDb), talking ? VAD.bargeMinDb : VAD.minDb);
@@ -207,6 +244,7 @@ class VoiceMode {
         this.stateBefore = this.state;
         this.inSpeech = true; this.utter = this.preroll; this.preroll = [];
         this.voiced = hits; this.recent = []; this.silenceRun = 0;
+        this.guess = null; this.partialAt = this.utter.length; this.turn++;
         // Cut in at once only over audio that's playing. While the lead is still thinking, wait for the
         // words: background sound (a TV, people nearby) shouldn't cancel its reply, and if it really is
         // you, what you said cuts in when it arrives.
@@ -216,38 +254,70 @@ class VoiceMode {
       return;
     }
     this.utter.push(f);
-    if (db > Math.max(this.floor + VAD.offDb, VAD.minDb)) { this.voiced++; this.silenceRun = 0; } else this.silenceRun++;
-    if (this.silenceRun >= VAD.endFrames || this.utter.length >= VAD.maxFrames) this.endUtterance();
+    if (db > Math.max(this.floor + VAD.offDb, VAD.minDb)) { this.voiced++; this.silenceRun = 0; this.guess = null; } else this.silenceRun++;
+    if (this.voiced >= VAD.minVoiced) {
+      if (this.silenceRun === VAD.peekFrames) this.peek();
+      else if (this.sttLocal && !this.partialBusy && this.silenceRun < 5 && this.utter.length - this.partialAt >= VAD.partialEvery) this.partial();
+    }
+    if (this.silenceRun >= VAD.endFrames[this.guess?.ending || "unsure"] || this.utter.length >= VAD.maxFrames) this.endUtterance();
+  }
+
+  async hear(frames) { return postJSON("/api/voice/transcribe", { audio: await wav16kBase64(frames, this.ctx.sampleRate) }); }
+
+  /** Your words so far, while you're still talking. */
+  async partial() {
+    const turn = this.turn;
+    this.partialBusy = true; this.partialAt = this.utter.length;
+    try {
+      const r = await this.hear(this.utter.slice());
+      if (turn === this.turn && this.inSpeech && r.text && !this.guess?.text) this.hooks.heard?.(`${this.carry} ${r.text}`.trim(), false);
+    } catch { /* only a preview: the full transcript reports any problem */ }
+    finally { this.partialBusy = false; }
+  }
+
+  /** You paused: transcribe now, so the text is ready if that was the end. Talking on throws it away. */
+  peek() {
+    const guess = { ending: "unsure", text: "" };
+    guess.result = this.hear(this.utter.slice()).then((r) => {
+      guess.text = r.text || ""; guess.ending = ending(guess.text);
+      if (this.guess === guess && this.inSpeech && guess.text) this.hooks.heard?.(`${this.carry} ${guess.text}`.trim(), false);
+      return r;
+    });
+    guess.result.catch(() => {});       // endUtterance reports it
+    this.guess = guess;
   }
 
   async endUtterance() {
-    const frames = this.utter, voiced = this.voiced, rate = this.ctx.sampleRate;
+    const frames = this.utter, voiced = this.voiced, guess = this.guess;
+    this.guess = null; this.endedAt = performance.now() - this.silenceRun * 20;       // when you actually stopped
     this.inSpeech = false; this.utter = []; this.recent = []; this.silenceRun = 0;
-    if (voiced < VAD.minVoiced) { this.resume(); return; }
+    if (voiced < VAD.minVoiced) { this.hooks.heard?.("", true); this.resume(); return; }
     this.setState("transcribing");
     try {
-      const r = await postJSON("/api/voice/transcribe", { audio: await wav16kBase64(frames, rate) });
+      const r = await (guess ? guess.result : this.hear(frames));
       if (!this.on) return;
       if (r.ignored) {   // background speech, not you
+        if (!this.inSpeech) this.hooks.heard?.("", true);
         if (!this.inSpeech) this.resume(`Ignored background sound (${r.ignored}): "${(r.heard || "").slice(0, 40)}"`);
         return;
       }
       const text = `${this.carry} ${r.text}`.trim();
       if (this.inSpeech) { this.carry = text; return; }
       this.carry = "";
-      if (!/[\p{L}\p{N}]/u.test(text)) { this.resume(); return; }
+      if (!/[\p{L}\p{N}]/u.test(text)) { this.hooks.heard?.("", true); this.resume(); return; }
+      this.hooks.heard?.(text, true);
       this.setState("thinking");
       this.hooks.utterance(text);
     } catch (e) {
       if (!this.on) return;
       this.hooks.toast?.(e.message, "error");
-      this.setState("listening");
+      this.rest();
     }
   }
 
   /** Not you after all (a blip, or background speech): go back to what we were doing. */
   resume(detail) {
-    this.setState(["thinking", "speaking"].includes(this.stateBefore) ? this.stateBefore : "listening", detail);
+    if (["thinking", "speaking"].includes(this.stateBefore)) this.setState(this.stateBefore, detail); else this.rest(detail);
   }
 
   // ── speaking ───────────────────────────────────────────────────────────────
@@ -294,15 +364,17 @@ class VoiceMode {
     try {
       while (this.queue.length && epoch === this.epoch && this.on) {
         const item = this.queue.shift();
-        this.current = item.agent;
+        this.current = item.agent; this.item = item;
         this.ttsAbort = new AbortController();
         this.askedAt = performance.now();
+        item.shown = !this.voiceReady;
+        if (item.shown) this.hooks.line?.(item.text, item.agent);   // still loading: read it now, hear it soon
         const r = await fetch("/api/voice/speak", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: item.text, agent: item.agent || "" }), signal: this.ttsAbort.signal });
         if (!r.ok) { let msg = `${r.status}`; try { msg = (await r.json()).detail || msg; } catch {} throw new Error(msg); }
         const reader = r.body.getReader();
         let odd = null, first = true;
-        for (;;) {
+        for (;;) {      // plays as it arrives
           const { value, done } = await reader.read();
           if (done) break;
           if (epoch !== this.epoch) { reader.cancel().catch(() => {}); break; }
@@ -311,18 +383,21 @@ class VoiceMode {
           if (odd) { bytes = new Uint8Array(odd.length + value.length); bytes.set(odd); bytes.set(value, odd.length); odd = null; }
           if (bytes.length % 2) { odd = bytes.slice(-1); bytes = bytes.subarray(0, bytes.length - 1); }
           if (bytes.byteOffset % 2) bytes = bytes.slice();
-          this.play(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2), epoch, item.agent);
+          this.play(new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2), epoch, item);
         }
       }
     } catch (e) {
-      if (e.name !== "AbortError" && epoch === this.epoch && this.on) this.hooks.toast?.(`Voice: ${e.message}`, "error");
+      if (e.name !== "AbortError" && epoch === this.epoch && this.on) {
+        this.hooks.toast?.(`Voice: ${e.message}`, "error");
+        for (const left of [this.item, ...this.queue].filter(Boolean)) this.hooks.line?.(left.text, left.agent);   // at least readable
+      }
     } finally {
       this.pumping = false;
       if (epoch !== this.epoch && this.queue.length) this.pump(); else this.maybeDone();
     }
   }
 
-  play(s16, epoch, agent) {
+  play(s16, epoch, item) {
     if (!s16.length || epoch !== this.epoch || !this.ctx) return;
     const f = new Float32Array(s16.length);
     for (let i = 0; i < s16.length; i++) f[i] = s16[i] / 32768;
@@ -336,14 +411,18 @@ class VoiceMode {
     src.start(at);
     this.nextTime += buf.duration;
     this.playing.add(src);
-    setTimeout(() => { if (this.playing.has(src)) this.speakingAgent = agent; }, Math.max(0, (at - now) * 1000));
+    setTimeout(() => {
+      if (!this.playing.has(src)) return;
+      this.speakingAgent = item.agent;
+      if (!item.shown) { item.shown = true; this.hooks.line?.(item.text, item.agent); }
+    }, Math.max(0, (at - now) * 1000));
+    if (this.endedAt) { this.replyDelay = Math.round(performance.now() - this.endedAt + (at - now) * 1000); this.endedAt = 0; }
     src.onended = () => { this.playing.delete(src); if (!this.playing.size) this.speakingAgent = ""; this.maybeDone(); };
-    if (this.state !== "speaking" && !this.inSpeech) this.setState("speaking", this.stream ? "" : "Speaking (send a message to interrupt)");
+    if (this.state !== "speaking" && !this.inSpeech) this.setState("speaking", this.stream ? "" : "Send a message to interrupt.");
   }
 
   maybeDone() {
-    if (this.on && !this.replyOpen && !this.isSpeaking() && !this.inSpeech && ["speaking", "thinking"].includes(this.state))
-      this.setState(this.stream ? "listening" : "nomic");
+    if (this.on && !this.replyOpen && !this.isSpeaking() && !this.inSpeech && ["speaking", "thinking"].includes(this.state)) this.rest();
   }
 
   interrupt() {
@@ -360,7 +439,7 @@ class VoiceMode {
     this.fx = null;
     this.playing.clear();
     this.nextTime = 0;
-    if (this.on && this.state === "speaking") this.setState(this.stream ? "listening" : "nomic");
+    if (this.on && this.state === "speaking") this.rest();
   }
 
   // ── the "AI" finish ────────────────────────────────────────────────────────

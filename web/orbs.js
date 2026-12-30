@@ -218,9 +218,8 @@ function fromHsl(h, s, l) {
   return [r + m, g + m, b + m];
 }
 /** A rich body colour and a hot core colour from an AI's colour (pale colours get their hue deepened). */
-function orbColours(hex, user) {
+function orbColours(hex) {
   const [h, s] = toHsl(rgbOfHex(hex));
-  if (user) return { deep: fromHsl(h, 0.16, 0.6), hot: fromHsl(h, 0.08, 0.85) };
   return { deep: fromHsl(h, Math.min(0.85, Math.max(s, 0.62)), 0.5), hot: fromHsl(h, Math.max(s, 0.5) * 0.7, 0.8) };
 }
 function rng(seed) {
@@ -291,8 +290,9 @@ class OrbField {
     requestAnimationFrame(this.frame);
   }
 
-  /** Where the orbs are: [{key, x, y, r, color, user}] in CSS pixels of the canvas. */
-  setOrbs(list) {
+  /** Where the orbs are: [{key, x, y, r, color, lead}] in CSS pixels of the canvas, and the port your line runs to. */
+  setOrbs(list, port) {
+    this.port = port;
     const keep = new Set();
     for (const s of list) {
       keep.add(s.key);
@@ -301,10 +301,10 @@ class OrbField {
         const seed = hashStr(s.key);
         o = { state: "idle", look: Float32Array.from(ORB_LOOK.idle), level: 0, target: 0, flash: 0,
               yaw: rng(seed)() * 6.28, ringAng: 0, tOff: (seed % 1000) / 37,
-              web: buildWeb(seed, s.user ? 22 : s.lead ? 84 : 58) };
+              web: buildWeb(seed, s.lead ? 84 : 58) };
         this.orbs.set(s.key, o);
       }
-      Object.assign(o, { x: s.x, y: s.y, r: s.r, user: !!s.user, lead: !!s.lead }, orbColours(s.color, s.user));
+      Object.assign(o, { x: s.x, y: s.y, r: s.r, lead: !!s.lead }, orbColours(s.color));
     }
     for (const k of [...this.orbs.keys()]) if (!keep.has(k)) this.orbs.delete(k);
     this.resize();
@@ -344,13 +344,13 @@ class OrbField {
     requestAnimationFrame(this.frame);
     const dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
     // Calm and nothing to show: half the frame rate is plenty, and kinder to a laptop battery.
-    const busy = [...this.orbs.values()].some((o) => o.state !== "idle" || o.level > 0.01 || o.target > 0.01 || o.flash > 0.01);
+    const busy = this.hearing || [...this.orbs.values()].some((o) => o.state !== "idle" || o.level > 0.01 || o.target > 0.01 || o.flash > 0.01);
     this.odd = !this.odd;
     if (!busy && this.odd) return;
     const step = busy ? dt : dt * 2;
     this.t += step * this.slow;
     for (const o of this.orbs.values()) this.ease(o, step);
-    const working = [...this.orbs.values()].filter((o) => !o.user && o.state !== "idle").length;
+    const working = [...this.orbs.values()].filter((o) => o.state !== "idle").length;
     this.act += (Math.min(1, working / 2) - this.act) * (1 - Math.exp(-step / 1.2));
     this.moveNodes(step);
     this.render();
@@ -384,7 +384,7 @@ class OrbField {
       gl.uniform2f(u("uRes"), this.w, this.h); gl.uniform2f(u("uCenter"), o.x * d, o.y * d);
       gl.uniform1f(u("uR"), rPx); gl.uniform1f(u("uT"), t);
       gl.uniform1f(u("uYaw"), o.yaw); gl.uniform1f(u("uPitch"), PITCH); gl.uniform1f(u("uRingAng"), o.ringAng);
-      gl.uniform1f(u("uGain"), o.user ? 0.2 : 0.26);   // grain cover per pixel is the same at any screen density
+      gl.uniform1f(u("uGain"), 0.26);   // grain cover per pixel is the same at any screen density
       gl.uniform1f(u("uPS"), 1.05 * d);
       gl.uniform1f(u("uRipple"), Math.min(1, o.level * 1.6) * (o.state === "speaking" ? 1 : 0.6));
       gl.uniform1f(u("uFlash"), o.flash * 0.9 + L[P.amber] * 0.3 * (0.5 + 0.5 * Math.sin(t * 3.4)));   // waiting: a slow, warm pulse
@@ -455,11 +455,16 @@ class OrbField {
     const glow = 0.16 * (1 + 0.8 * this.act);
     this.strokes(n, lines, [0.42 * glow, 0.62 * glow, 1.0 * glow], 2.6 * d);
 
-    // streams: particles flowing from the lead to each teammate at work, and to you while it speaks
-    const lead = [...this.orbs.values()].find((o) => o.lead), you = [...this.orbs.values()].find((o) => o.user);
+    // streams: particles flowing from the lead to each teammate at work, down to the message box
+    // while it speaks, and up from there while you do
+    const lead = [...this.orbs.values()].find((o) => o.lead), port = this.port;
     if (!lead) return;
-    const flows = [...this.orbs.values()].filter((o) => !o.lead && !o.user && o.state !== "idle").map((o) => [lead, o, o.hot]);
-    if (you && lead.state === "speaking") flows.push([lead, you, lead.hot]);
+    const flows = [...this.orbs.values()].filter((o) => !o.lead && o.state !== "idle").map((o) => [lead, o, o.hot]);
+    if (port && port.y > port.from) {
+      const foot = { x: lead.x, y: port.from, r: 0 };
+      if (this.hearing) flows.push([port, foot, [0.85, 0.9, 1]]);
+      else if (lead.state === "speaking") flows.push([foot, port, lead.hot]);
+    }
     for (const [a, b, col] of flows) {
       n = 0;
       const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
@@ -518,7 +523,7 @@ class OrbField {
     gl.useProgram(this.web.p); gl.bindVertexArray(this.webVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.webBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf, 0, n);
     gl.uniform2f(this.web.u("uRes"), this.w, this.h);
-    const bright = L[P.bright] * (1 + o.flash) * (o.user ? 0.6 : 1);
+    const bright = L[P.bright] * (1 + o.flash);
     gl.uniform3f(this.web.u("uCol"), col[0] * bright, col[1] * bright, col[2] * bright);
     gl.uniform1i(this.web.u("uPoint"), 0); gl.drawArrays(gl.LINES, 0, lines);
     gl.uniform1i(this.web.u("uPoint"), 1); gl.uniform1f(this.web.u("uPS"), 3.2 * d);

@@ -35,6 +35,7 @@ class Message:
     # sent back unchanged to the same provider. Others ignore it and use the fields above.
     raw: list | None = None
     raw_provider: str | None = None
+    raw_stale: bool = False      # earlier messages have changed since, so part of it no longer counts
 
 
 @dataclass

@@ -52,7 +52,7 @@ def ensure(executable: str) -> str | None:
     stamp = APP / "Contents" / "Resources" / "mindspace-build.txt"
     try:
         want = _stamp(src)
-        if exe.exists() and stamp.exists() and stamp.read_text() == want:
+        if exe.exists() and stamp.exists() and stamp.read_text(encoding="utf-8") == want:
             return str(exe)
         _build(src, want)
         return str(exe)
@@ -74,7 +74,7 @@ def _build(src: Path, stamp: str) -> None:
     (tmp / "Contents" / "MacOS" / old_exe).rename(tmp / "Contents" / "MacOS" / NAME)
     if ICON.exists():
         shutil.copyfile(ICON, tmp / "Contents" / "Resources" / "app.icns")
-    (tmp / "Contents" / "Resources" / "mindspace-build.txt").write_text(stamp)
+    (tmp / "Contents" / "Resources" / "mindspace-build.txt").write_text(stamp, encoding="utf-8")
     # The changes break the original's (ad-hoc) signature; sign the outer app again the same way.
     subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(tmp)],
                    check=True, capture_output=True)

@@ -1,0 +1,16 @@
+name: An idea
+description: A new tool, a new teammate, or a better way to do something
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to be able to say to the team?
+      placeholder: '"Rename these photos by the date they were taken"'
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Could it go wrong in a way that's hard to undo?
+      description: Anything that sends, deletes, buys or posts has to ask first.

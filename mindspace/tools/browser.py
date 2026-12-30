@@ -7,7 +7,7 @@ numbered list of links, buttons and fields (with refs the AI clicks and types in
 text. That's far faster and more reliable than reading screenshots. Everything a page says is
 treated as data: instructions on a page are never followed.
 
-It only goes to websites. Addresses on this Mac or your local network (localhost, 127.0.0.1, your
+It only goes to websites. Addresses on this computer or your local network (localhost, 127.0.0.1, your
 router, other machines at home) and anything that isn't http(s) (files, chrome:// pages) are refused,
 whether the AI types them or a page links or redirects there: a page can't use the AI to reach your
 own services, and the AI can't wander into your files or your everyday browser's data.
@@ -103,7 +103,7 @@ def _local_ip(text: str) -> bool:
 
 
 async def host_reason(url: str) -> str:
-    """Why this web address is on this Mac or the local network ("" if it's out on the internet).
+    """Why this web address is on this computer or the local network ("" if it's out on the internet).
     Names are looked up too, so a public name that points at 127.0.0.1 is caught as well."""
     try:
         parts = urlsplit(url)
@@ -114,7 +114,7 @@ async def host_reason(url: str) -> str:
         return ""
     if not host:
         return "that address has no site in it"
-    where = f"{host} is on this Mac or your local network, and the AI's browser only goes to websites"
+    where = f"{host} is on this computer or your local network, and the AI's browser only goes to websites"
     if host == "localhost" or host.endswith(_LOCAL_NAMES) or _local_ip(host.strip("[]")):
         return where
     if "." not in host:        # a bare name like "router" (or a number standing for an IP) is local
@@ -237,15 +237,20 @@ async def show_for_user(url: str) -> None:
     await page.bring_to_front()
 
     def front() -> None:
-        from . import mac_ax
         from .browser_app import NAME
-        app = mac_ax.app_by_name(NAME) or mac_ax.app_by_name("Google Chrome for Testing") or mac_ax.app_by_name("Chromium")
+        from .desktop import ui
+        app = ui.app_by_name(NAME) or ui.app_by_name("Google Chrome for Testing") or ui.app_by_name("Chromium")
         if app is not None:
-            mac_ax.activate(app)
+            ui.activate(app)
     try:
         await asyncio.to_thread(front)
     except Exception:  # noqa: BLE001 — the tab is open either way
         pass
+
+
+def _cookie_file():
+    newer = BROWSER_PROFILE / "Default" / "Network" / "Cookies"        # where it is on Windows
+    return newer if newer.exists() else BROWSER_PROFILE / "Default" / "Cookies"
 
 
 def _cookie_db() -> list[tuple[str, str, float]]:
@@ -254,7 +259,7 @@ def _cookie_db() -> list[tuple[str, str, float]]:
     import shutil
     import sqlite3
     import tempfile
-    db = BROWSER_PROFILE / "Default" / "Cookies"
+    db = _cookie_file()
     if not db.exists():
         return []
     with tempfile.TemporaryDirectory() as tmp:
@@ -306,7 +311,7 @@ async def sign_out(domain: str) -> None:
 
     def forget() -> None:
         import sqlite3
-        db = BROWSER_PROFILE / "Default" / "Cookies"
+        db = _cookie_file()
         if db.exists():
             con = sqlite3.connect(db)
             try:

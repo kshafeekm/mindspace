@@ -30,7 +30,7 @@ class Bus:
         # Streaming fragments are only for live pages; the log gets the finished text instead.
         if type_ not in ("say_delta", "level"):
             self.recent.append(ev)
-            with self.log_path.open("a") as f:
+            with self.log_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(ev, default=str) + "\n")
         for q in list(self._subs):
             try:

@@ -2,9 +2,19 @@ import asyncio
 
 import pytest
 
+from mindspace import host
 from mindspace.config import settings
 from mindspace.tools import safety
 from mindspace.tools.safety import Blocked, Denied, approvals, check_path, check_shell, classify_label
+
+
+@pytest.fixture(autouse=True)
+def mac_rules():
+    """These are the macOS rules, wherever the tests run. test_windows.py has the Windows ones."""
+    import sys
+    host.use("darwin")
+    yield
+    host.use(sys.platform)
 
 
 @pytest.mark.parametrize("label,cat", [
@@ -89,7 +99,25 @@ def test_approval_deny_all():
     asyncio.run(go())
 
 
+def test_stop_takes_an_open_question_off_the_screen():
+    from mindspace.events import bus
+
+    async def go():
+        _policy("delete", "ask")
+        q = bus.subscribe()
+        t = asyncio.create_task(approvals.request("Jarvys", "delete", "Move old.dmg to the Trash"))
+        await asyncio.sleep(0.05)
+        t.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t
+        bus.unsubscribe(q)
+        return [q.get_nowait()["status"] for _ in range(q.qsize())]
+    assert asyncio.run(go()) == ["pending", "stopped"]
+    assert not approvals.pending
+
+
 def test_risky_keys_cover_common_sends():
+    pytest.importorskip("Quartz")
     from mindspace.tools.mac_input import normalize_combo
     assert normalize_combo("Shift+Cmd+D") in safety.RISKY_KEYS
     assert normalize_combo("command+delete") in safety.RISKY_KEYS

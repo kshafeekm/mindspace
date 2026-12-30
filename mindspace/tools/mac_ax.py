@@ -11,8 +11,6 @@ Needs the Accessibility permission for the app that runs Mindspace (Terminal, us
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import Quartz
 from AppKit import NSRunningApplication, NSWorkspace
 from ApplicationServices import (
@@ -21,6 +19,7 @@ from ApplicationServices import (
     AXUIElementCopyAttributeValue,
     AXUIElementCopyMultipleAttributeValues,
     AXUIElementCreateApplication,
+    AXUIElementCreateSystemWide,
     AXUIElementPerformAction,
     AXUIElementSetAttributeValue,
     AXUIElementSetMessagingTimeout,
@@ -30,6 +29,8 @@ from ApplicationServices import (
     kAXValueCGPointType,
     kAXValueCGSizeType,
 )
+
+from .snapshot import NO_WINDOW, Element, Snapshot, clip, pick
 
 _ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp",
           "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXSelected", "AXChildren"]
@@ -43,6 +44,8 @@ _INTERACTIVE = {
     "AXSegmentedControl": "segmented", "AXSwitch": "switch", "AXDateField": "date field", "AXOutlineRow": "row",
 }
 _TEXT = {"AXStaticText": "text", "AXHeading": "heading", "AXImage": "image"}
+_CLICK_ONLY = {"AXRow", "AXCell", "AXOutlineRow", "AXStaticText"}      # these need a real click
+_FILL = {"AXTextArea": "text", "AXTextField": "line", "AXComboBox": "line"}
 _SKIP_SUBTREE = {"AXMenuBar", "AXMenu"}   # menus are reached with the menu tool instead
 
 MAX_WALK = 5000      # elements visited per observation
@@ -82,34 +85,36 @@ def _attr(el, name: str):
     return None if err else _val(v)
 
 
-def _clip(s, n: int = 70, lines: bool = False) -> str:
-    """One tidy line. With lines=True, line breaks stay visible as ⏎, so an AI can tell
-    "three lines" from "one line with spaces" (it can't otherwise, and keeps retyping)."""
-    if lines:
-        s = " ⏎ ".join(" ".join(part.split()) for part in str(s).rstrip("\n").split("\n"))
-    else:
-        s = " ".join(str(s).split())
-    return s if len(s) <= n else s[: n - 1] + "…"
+# ── apps ─────────────────────────────────────────────────────────────────────────────────
+def check() -> None:
+    """Raise if macOS hasn't let Mindspace operate apps."""
+    if not trusted():
+        raise PermissionError("Accessibility is off for the app running Mindspace. Turn it on in System Settings → "
+                              "Privacy & Security → Accessibility.")
 
 
-@dataclass
-class Element:
-    ref: object
-    role: str
-    kind: str
-    label: str
-    value: str
-    frame: tuple[float, float, float, float] | None
-    enabled: bool
-    focused: bool
-    secure: bool
+def name_of(app: NSRunningApplication) -> str:
+    return app.localizedName() or "?"
 
-    @property
-    def center(self) -> tuple[float, float] | None:
-        if not self.frame:
-            return None
-        x, y, w, h = self.frame
-        return (x + w / 2, y + h / 2)
+
+def names_of(app: NSRunningApplication) -> list[str]:
+    """Every name the safety rules should check for this app."""
+    return [name_of(app)]
+
+
+def app_of(snap: Snapshot) -> NSRunningApplication | None:
+    """The app a snapshot was taken of, if it's still running."""
+    return NSRunningApplication.runningApplicationWithProcessIdentifier_(snap.app.processIdentifier())
+
+
+def off_limits(app: NSRunningApplication) -> str:
+    """Why the AIs may not operate this window ("" if they may). Only Windows has such a window."""
+    return ""
+
+
+def scroll_point(app: NSRunningApplication) -> tuple[float, float] | None:
+    """Where to put the pointer before scrolling (None = leave it where it is)."""
+    return None
 
 
 def app_by_name(name: str) -> NSRunningApplication | None:
@@ -139,6 +144,21 @@ def frontmost() -> NSRunningApplication:
     return NSWorkspace.sharedWorkspace().frontmostApplication()
 
 
+def window_at(x: float, y: float) -> tuple[NSRunningApplication | None, str]:
+    """The app and title of the topmost window at a point on screen: what a click there would land on."""
+    wins = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or []
+    for w in wins:
+        b = w.get("kCGWindowBounds") or {}
+        inside = b.get("X", 0) <= x < b.get("X", 0) + b.get("Width", 0) and b.get("Y", 0) <= y < b.get("Y", 0) + b.get("Height", 0)
+        if w.get("kCGWindowLayer") != 0 or w.get("kCGWindowAlpha", 1) <= 0 or not inside:
+            continue
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(w.get("kCGWindowOwnerPID", 0)))
+        if app is not None:
+            return app, str(w.get("kCGWindowName") or window_title(app))      # the name needs Screen Recording
+    return None, ""
+
+
 def is_front(app: NSRunningApplication) -> bool:
     """Asks the app itself (live), so it's right even when the app has no window open."""
     return bool(_attr(AXUIElementCreateApplication(app.processIdentifier()), "AXFrontmost"))
@@ -163,35 +183,6 @@ def running_apps() -> list[str]:
                    if a.activationPolicy() == 0 and a.localizedName()})
 
 
-class Snapshot:
-    """One look at a window: numbered elements the AI can refer to until it looks again."""
-
-    def __init__(self, app_name: str, pid: int, window_title: str, elements: list[Element], menus: list[str],
-                 truncated: bool):
-        self.app_name, self.pid, self.window_title = app_name, pid, window_title
-        self.elements, self.menus, self.truncated = elements, menus, truncated
-
-    def render(self) -> str:
-        lines = [f'App: {self.app_name} — window: "{self.window_title or "(untitled)"}"']
-        if self.menus:
-            lines.append("Menus: " + ", ".join(self.menus))
-        for i, e in enumerate(self.elements, 1):
-            bits = [f"[{i}] {e.kind}"]
-            if e.label:
-                bits.append(f'"{e.label}"')
-            if e.value and e.value != e.label:
-                bits.append(f'= "{e.value}"')
-            flags = [f for f, on in (("password", e.secure), ("focused", e.focused), ("disabled", not e.enabled)) if on]
-            if flags:
-                bits.append(f"({', '.join(flags)})")
-            lines.append(" ".join(bits))
-        if not self.elements:
-            lines.append("(No readable controls: this app may draw its own UI. Use the screenshot tool to see it.)")
-        if self.truncated:
-            lines.append("(List cut short: the window has more. Scroll or narrow down to see the rest.)")
-        return "\n".join(lines)
-
-
 def observe(app: NSRunningApplication | None = None) -> Snapshot:
     app = app or frontmost()
     pid = app.processIdentifier()
@@ -203,7 +194,7 @@ def observe(app: NSRunningApplication | None = None) -> Snapshot:
     if menubar is not None:
         menus = [t for t in (_attr(m, "AXTitle") for m in (_attr(menubar, "AXChildren") or [])) if t and t != "Apple"]
     if window is None:
-        return Snapshot(app.localizedName() or "?", pid, "(no window open)", [], menus, False)
+        return Snapshot(app, name_of(app), NO_WINDOW, [], menus, False)
     title = _attr(window, "AXTitle") or ""
     wframe = _frame(_attrs(window))
     elements: list[Element] = []
@@ -224,12 +215,12 @@ def observe(app: NSRunningApplication | None = None) -> Snapshot:
         frame = _frame(a)
         visible = frame is None or wframe is None or _overlaps(frame, wframe)
         if kind and visible and el is not window:
-            label = _clip(a.get("AXTitle") or a.get("AXDescription") or a.get("AXPlaceholderValue") or a.get("AXHelp") or "")
+            label = clip(a.get("AXTitle") or a.get("AXDescription") or a.get("AXPlaceholderValue") or a.get("AXHelp") or "")
             value = a.get("AXValue")
             secure = sub == "AXSecureTextField"
-            value = "" if secure or value is None or isinstance(value, (list, tuple, dict)) else _clip(value, 300, lines=True) if role == "AXTextArea" else _clip(value, 70)
+            value = "" if secure or value is None or isinstance(value, (list, tuple, dict)) else clip(value, 300, lines=True) if role == "AXTextArea" else clip(value, 70)
             if role == "AXStaticText":
-                label, value = _clip(value or label, 120), ""
+                label, value = clip(value or label, 120), ""
             if role in ("AXRow", "AXCell", "AXOutlineRow") and not label:
                 label = _row_text(el)
             if sub == "AXSearchField":
@@ -238,14 +229,14 @@ def observe(app: NSRunningApplication | None = None) -> Snapshot:
                 if role in _TEXT and not (label or value):
                     pass
                 else:
-                    elements.append(Element(el, role, kind, label, value, frame, a.get("AXEnabled") is not False,
-                                            bool(a.get("AXFocused")), secure))
+                    elements.append(Element(el, kind, label, value, frame, a.get("AXEnabled") is not False, bool(a.get("AXFocused")),
+                                            secure, pressable=role not in _CLICK_ONLY, fill=_FILL.get(role, "")))
             if role in ("AXRow", "AXOutlineRow", "AXCell"):
                 continue   # its text is already in the label
         if depth < MAX_DEPTH:
             kids = a.get("AXChildren") or []
             stack.extend((k, depth + 1) for k in reversed(list(kids)))
-    return Snapshot(app.localizedName() or "?", pid, title, elements, menus, truncated)
+    return Snapshot(app, name_of(app), title, elements, menus, truncated)
 
 
 def _frame(a: dict):
@@ -271,7 +262,7 @@ def _row_text(el, limit: int = 4) -> str:
             if v and isinstance(v, str):
                 out.append(v)
         stack.extend(reversed(list(_attr(e, "AXChildren") or [])))
-    return _clip(" · ".join(out), 100)
+    return clip(" · ".join(out), 100)
 
 
 # ── actions on elements ──────────────────────────────────────────────────────────────────
@@ -297,8 +288,19 @@ def focus(el) -> bool:
     return AXUIElementSetAttributeValue(el, "AXFocused", True) == 0
 
 
-def raise_window(app: NSRunningApplication) -> None:
-    activate(app)
+def focused_is_secure() -> bool:
+    """Whether the cursor is in a password field."""
+    err, el = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), "AXFocusedUIElement", None)
+    return not err and el is not None and _attr(el, "AXSubrole") == "AXSecureTextField"
+
+
+# ── menus ────────────────────────────────────────────────────────────────────────────────
+def title_of(item) -> str:
+    return str(_attr(item, "AXTitle") or "")
+
+
+def close_menus(app: NSRunningApplication, levels: int = 1) -> None:
+    """Nothing to do here: macOS menu items can be found and chosen without opening the menu."""
 
 
 def menu_item(app: NSRunningApplication, path: list[str]):
@@ -311,7 +313,7 @@ def menu_item(app: NSRunningApplication, path: list[str]):
         kids = _attr(node, "AXChildren") or []
         if depth > 0 and kids and _attr(kids[0], "AXRole") == "AXMenu":
             kids = _attr(kids[0], "AXChildren") or []
-        match = _pick(kids, want)
+        match = pick(kids, want, title_of)
         if match is None:
             return None
         node = match
@@ -326,7 +328,7 @@ def menu_item(app: NSRunningApplication, path: list[str]):
 def menu_titles(app: NSRunningApplication, top: str) -> list[str]:
     root = AXUIElementCreateApplication(app.processIdentifier())
     bar = _attr(root, "AXMenuBar")
-    item = _pick(_attr(bar, "AXChildren") or [], top) if bar is not None else None
+    item = pick(_attr(bar, "AXChildren") or [], top, title_of) if bar is not None else None
     if item is None:
         return []
     menu = (_attr(item, "AXChildren") or [None])[0]
@@ -337,16 +339,3 @@ def menu_titles(app: NSRunningApplication, top: str) -> list[str]:
             sub = " ▸" if _attr(k, "AXChildren") else ""
             titles.append(t + sub)
     return titles
-
-
-def _pick(items, want: str):
-    w = want.strip().lower().rstrip("….").strip()
-    exact = prefix = None
-    for it in items:
-        t = (_attr(it, "AXTitle") or "").lower().rstrip("….").strip()
-        if t == w:
-            exact = it
-            break
-        if prefix is None and t.startswith(w):
-            prefix = it
-    return exact or prefix

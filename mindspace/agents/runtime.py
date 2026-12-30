@@ -1,6 +1,6 @@
 """The mind at work.
 
-  you ──speak──▶ lead ──delegate──▶ specialist ──tools──▶ your Mac
+  you ──speak──▶ lead ──delegate──▶ specialist ──tools──▶ your computer
    ▲               │  ◀──report───┘
    └───speaks──────┘
 
@@ -101,7 +101,8 @@ class Mind:
     def start(self) -> None:
         if self._worker is None or self._worker.done():
             self._worker = asyncio.create_task(self._lead_loop())
-        from ..tools.mac_input import guard
+        from ..tools.desktop import hands
+        guard = hands.guard
         loop = asyncio.get_running_loop()
         if guard.start(loop, lambda: asyncio.ensure_future(self.stop_all("You pressed Esc twice."))):
             self.guard = guard
@@ -178,6 +179,12 @@ class Mind:
             except Exception as e:  # noqa: BLE001 — keep the mind alive
                 self.set_state(self.team.lead.name, "idle")
                 bus.publish("error", agent=self.team.lead.name, text=f"{type(e).__name__}: {e}")
+
+    async def warm(self) -> None:
+        """Load the lead's model if it runs on this computer: a big one takes several seconds the first time."""
+        provider, model, _ = llm.resolve(self.team.lead.model)
+        if hasattr(provider, "load"):
+            await provider.load(model)
 
     async def _lead_turn(self, batch: list[tuple]) -> None:
         lead = self.team.lead

@@ -1,0 +1,36 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Python tests
+        run: uv run pytest -q
+      - name: The page's scripts parse
+        run: for f in web/*.js macos/browser/start/*.js; do node --check "$f"; done
+      - name: Mindspace.app builds
+        run: macos/build-app.sh
+
+  windows:                      # includes a live one: it opens Notepad, types, reads it back and closes it
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Python tests
+        run: uv run pytest -q -rA

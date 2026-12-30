@@ -1,15 +1,24 @@
-"""Ollama, the default: models running on this Mac (http://127.0.0.1:11434)."""
+"""Ollama, the default: models running on this computer (http://127.0.0.1:11434)."""
 
 from __future__ import annotations
 
 import json
 import uuid
+from contextlib import contextmanager
 
 import httpx
 
 from .base import Message, OnText, ProviderError, Reply, Timer, ToolCall, ToolSpec, b64, emit
 
 _TIMEOUT = httpx.Timeout(connect=5.0, read=600.0, write=60.0, pool=5.0)   # first token includes loading
+
+
+@contextmanager
+def _needs_ollama():
+    try:
+        yield
+    except httpx.ConnectError as e:
+        raise ProviderError("Ollama isn't running. Open it, or get it from ollama.com.") from e
 
 
 class Ollama:
@@ -25,18 +34,20 @@ class Ollama:
         return httpx.AsyncClient(base_url=self.base_url, timeout=_TIMEOUT)
 
     async def models(self) -> list[str]:
-        async with self._client() as c:
-            r = await c.get("/api/tags")
-            r.raise_for_status()
-            return [m["name"] for m in r.json().get("models", [])]
+        with _needs_ollama():
+            async with self._client() as c:
+                r = await c.get("/api/tags")
+        r.raise_for_status()
+        return [m["name"] for m in r.json().get("models", [])]
 
     async def capabilities(self, model: str) -> set[str]:
         if model not in self._caps:
-            async with self._client() as c:
-                r = await c.post("/api/show", json={"model": model})
-                if r.status_code >= 400:
-                    raise ProviderError(_error(r.text))
-                self._caps[model] = set(r.json().get("capabilities", []))
+            with _needs_ollama():
+                async with self._client() as c:
+                    r = await c.post("/api/show", json={"model": model})
+            if r.status_code >= 400:
+                raise ProviderError(_error(r.text))
+            self._caps[model] = set(r.json().get("capabilities", []))
         return self._caps[model]
 
     async def load(self, model: str) -> None:
@@ -61,32 +72,33 @@ class Ollama:
             payload["think"] = False if think in ("off", "", None) else think
 
         reply, timer = Reply(), Timer()
-        async with self._client() as c, c.stream("POST", "/api/chat", json=payload) as r:
-            if r.status_code >= 400:
-                raise ProviderError(_error((await r.aread()).decode(errors="replace")))
-            async for line in r.aiter_lines():
-                if not line.strip():
-                    continue
-                chunk = json.loads(line)
-                if "error" in chunk:
-                    raise ProviderError(chunk["error"])
-                msg = chunk.get("message") or {}
-                if msg.get("thinking"):
-                    reply.thinking += msg["thinking"]
-                if msg.get("content"):
-                    timer.mark()
-                    reply.content += msg["content"]
-                    await emit(on_text, msg["content"])
-                for tc in msg.get("tool_calls") or []:
-                    timer.mark()
-                    fn = tc.get("function", {})
-                    args = fn.get("arguments") or {}
-                    if isinstance(args, str):
-                        args = _loads(args)
-                    reply.tool_calls.append(ToolCall(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}", fn.get("name", ""), args))
-                if chunk.get("done"):
-                    reply.input_tokens = chunk.get("prompt_eval_count", 0)
-                    reply.output_tokens = chunk.get("eval_count", 0)
+        with _needs_ollama():
+            async with self._client() as c, c.stream("POST", "/api/chat", json=payload) as r:
+                if r.status_code >= 400:
+                    raise ProviderError(_error((await r.aread()).decode(errors="replace")))
+                async for line in r.aiter_lines():
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line)
+                    if "error" in chunk:
+                        raise ProviderError(chunk["error"])
+                    msg = chunk.get("message") or {}
+                    if msg.get("thinking"):
+                        reply.thinking += msg["thinking"]
+                    if msg.get("content"):
+                        timer.mark()
+                        reply.content += msg["content"]
+                        await emit(on_text, msg["content"])
+                    for tc in msg.get("tool_calls") or []:
+                        timer.mark()
+                        fn = tc.get("function", {})
+                        args = fn.get("arguments") or {}
+                        if isinstance(args, str):
+                            args = _loads(args)
+                        reply.tool_calls.append(ToolCall(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}", fn.get("name", ""), args))
+                    if chunk.get("done"):
+                        reply.input_tokens = chunk.get("prompt_eval_count", 0)
+                        reply.output_tokens = chunk.get("eval_count", 0)
         return timer.fill(reply)
 
 

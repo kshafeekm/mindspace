@@ -1,4 +1,4 @@
-"""Live readings of the Mac the team runs on, for the workspace HUD.
+"""Live readings of the computer the team runs on, for the workspace HUD.
 
 CPU, GPU, memory, heat, network, and which AI models are loaded and how much memory they hold: the
 numbers that decide how fast the team can think. Sampled every 1.5 s, and only while a workspace page
@@ -9,18 +9,22 @@ from __future__ import annotations
 
 import asyncio
 import collections
-import os
 import platform
 import re
 import socket
 import subprocess
 import time
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 import psutil
 
+from . import host
 from .config import settings
+
+if host.WINDOWS:
+    from .windows import readings
 
 HISTORY = 80          # samples kept: two minutes at 1.5 s
 INTERVAL = 1.5
@@ -38,7 +42,9 @@ def _sysctl(name: str) -> str:
 
 
 def _gpu() -> dict:
-    """Apple GPU use, from the graphics driver's own statistics (no admin rights needed)."""
+    """GPU use, from the graphics driver's own statistics (no admin rights needed)."""
+    if host.WINDOWS:
+        return readings.gpu()
     try:
         out = subprocess.run(["ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
                              capture_output=True, text=True, timeout=2).stdout
@@ -49,7 +55,15 @@ def _gpu() -> dict:
             "mem": num("In use system memory"), "cores": num("gpu-core-count")}
 
 
+def _pressure(percent: float) -> str:
+    if host.WINDOWS:
+        return readings.pressure(percent)
+    return _PRESSURE.get(int(_sysctl("kern.memorystatus_vm_pressure_level") or 1), "normal")
+
+
 def _thermal() -> str:
+    if host.WINDOWS:          # programs without admin rights can't read it there
+        return "unknown"
     try:
         from Foundation import NSProcessInfo
         return _THERMAL.get(int(NSProcessInfo.processInfo().thermalState()), "unknown")
@@ -102,20 +116,23 @@ class Monitor:
                 pass
 
     def _static(self) -> dict:
+        if host.WINDOWS:
+            return {"host": socket.gethostname(), "chip": readings.chip() or platform.processor(), "p_cores": psutil.cpu_count(logical=False) or 0,
+                    "e_cores": 0, "gpu_cores": None, "mem_total": psutil.virtual_memory().total, "os": readings.version(),
+                    "boot_time": psutil.boot_time()}
         gpu = _gpu()
-        mac = platform.mac_ver()[0]
-        host = (subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True, text=True).stdout.strip()
+        name = (subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True, text=True).stdout.strip()
                 or socket.gethostname())
-        return {"host": host, "chip": _sysctl("machdep.cpu.brand_string") or platform.processor(),
+        return {"host": name, "chip": _sysctl("machdep.cpu.brand_string") or platform.processor(),
                 "p_cores": int(_sysctl("hw.perflevel0.physicalcpu") or 0), "e_cores": int(_sysctl("hw.perflevel1.physicalcpu") or 0),
                 "gpu_cores": gpu.get("cores"), "mem_total": psutil.virtual_memory().total,
-                "macos": mac, "boot_time": psutil.boot_time()}
+                "os": f"macOS {platform.mac_ver()[0]}", "boot_time": psutil.boot_time()}
 
     async def _sample(self) -> None:
         cpu = psutil.cpu_percent(None)
         per = psutil.cpu_percent(None, percpu=True)
         vm, sw = psutil.virtual_memory(), psutil.swap_memory()
-        gpu, pressure = await asyncio.gather(asyncio.to_thread(_gpu), asyncio.to_thread(_sysctl, "kern.memorystatus_vm_pressure_level"))
+        gpu, pressure = await asyncio.gather(asyncio.to_thread(_gpu), asyncio.to_thread(_pressure, vm.percent))
         now = time.monotonic()
         io = psutil.net_io_counters()
         rx = tx = 0.0
@@ -124,13 +141,13 @@ class Monitor:
             rx, tx = max(0, io.bytes_recv - self._net[1]) / dt, max(0, io.bytes_sent - self._net[2]) / dt
         self._net = (now, io.bytes_recv, io.bytes_sent)
         team = self._team_memory()
-        disk = psutil.disk_usage("/")
+        disk = psutil.disk_usage(Path.home().anchor)
         used = vm.total - vm.available
         self.latest = {
-            "cpu": round(cpu, 1), "per_core": [round(x) for x in per], "load": [round(x, 2) for x in os.getloadavg()],
+            "cpu": round(cpu, 1), "per_core": [round(x) for x in per], "load": [round(x, 2) for x in psutil.getloadavg()],
             "gpu": gpu.get("util"), "gpu_mem": gpu.get("mem"),
             "mem_used": used, "mem_pct": round(used / vm.total * 100, 1), "swap_used": sw.used,
-            "pressure": _PRESSURE.get(int(pressure or 1), "normal"), "thermal": _thermal(),
+            "pressure": pressure, "thermal": _thermal(),
             "net_in": round(rx), "net_out": round(tx), "disk_free": disk.free, "disk_total": disk.total,
             "team_mem": team, "at": time.time(),
         }

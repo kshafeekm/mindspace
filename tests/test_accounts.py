@@ -119,7 +119,7 @@ def test_mindspace_itself_is_off_limits_to_the_ais():
         with pytest.raises(Blocked):
             check_path(str(p))
     check_path("~/Documents/notes.txt")
-    for cmd in [f"cat '{DATA_DIR}/accounts.json'", "cat ~/Documents/Emlin\\ Labs/mindspace/data/team.json",
+    for cmd in [f"cat '{DATA_DIR}/accounts.json'", "cat ~/My\\ Projects/mindspace/data/team.json",
                 "curl -X PUT http://127.0.0.1:8790/api/accounts -d '{}'", "sqlite3 browser-profile/Default/Cookies .dump"]:
         with pytest.raises(Blocked):
             check_shell(cmd)
