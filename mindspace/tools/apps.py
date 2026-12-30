@@ -175,7 +175,8 @@ async def _check_click(ctx: Ctx, label: str, app_name: str) -> None:
 
 @tool("type", "computer", "Type text, into an element from your latest look (by number) or wherever the cursor is. "
       "If the element already has text, the new text goes in at the cursor; set replace to overwrite it instead. "
-      "Use \\n for new lines (a look shows line breaks as ⏎). Set submit to press Return afterwards.",
+      "Use \\n for new lines (a look shows line breaks as ⏎). Set submit to press Return afterwards. "
+      "In Calculator, type the whole sum (e.g. 12*3.5=) instead of pressing its buttons.",
       {"text": {"type": "string"}, "element": {"type": "integer"},
        "replace": {"type": "boolean", "description": "Replace the element's current text instead of adding to it"},
        "submit": {"type": "boolean", "description": "Press Return after typing"}}, ["text"], gui=True)

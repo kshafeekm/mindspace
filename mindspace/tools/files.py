@@ -87,4 +87,10 @@ async def move_to_trash(args: dict, ctx: Ctx) -> Result:
         return Result(f"{p} doesn't exist.", ok=False)
     await ctx.approve("delete", f"Move {p.name} to the {host.TRASH}", detail=str(p))
     problem = await asyncio.to_thread(system.trash, p)
-    return Result(f"Couldn't: {problem}" if problem else f"Moved {p} to the {host.TRASH}.", ok=not problem)
+    if not problem and p.exists():
+        problem = "it's still in its folder."
+    if problem:
+        return Result(f"Couldn't: {problem}", ok=False)
+    # An AI that wants to be sure goes looking in the Trash, which macOS keeps closed to apps: so say it's checked.
+    return Result(f"Moved {p} to the {host.TRASH}. Checked: it's gone from its folder, and the user can put it back from "
+                  f"the {host.TRASH}. Nothing more to check (it can't be listed from here).")

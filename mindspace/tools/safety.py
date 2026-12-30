@@ -275,7 +275,7 @@ class Approvals:
             self.pending.pop(a.id, None)
         bus.publish("approval", **a.public("approved" if ok else "expired" if ok is None else "denied"))
         if not ok:
-            raise Denied("The user didn't approve this." if ok is False else "No answer, so it didn't happen.")
+            raise Denied("The user said no." if ok is False else "The user didn't answer in time.")
 
     async def _countdown(self, agent: str, category: str, summary: str, seconds: float) -> None:
         """Approved in advance by your settings, but you still get a few seconds to stop it."""

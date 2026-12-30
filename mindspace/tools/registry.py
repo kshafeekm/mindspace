@@ -40,9 +40,14 @@ class Ctx:
     task_id: int
     gui_lock: asyncio.Lock
     guard: object | None = None     # the physical-input watcher (guard.py), if running
+    refused: str = ""               # what you said no to (or didn't answer): the task ends there, see runtime.py
 
     async def approve(self, category: str, summary: str, detail: str = "", source: str = "") -> None:
-        await approvals.request(self.agent, category, summary, detail, source)
+        try:
+            await approvals.request(self.agent, category, summary, detail, source)
+        except Denied as e:
+            self.refused = f"{e} The question was: {summary}."
+            raise
 
 
 Fn = Callable[[dict, Ctx], Awaitable[Result]]
@@ -136,7 +141,7 @@ async def run(call: ToolCall, ctx: Ctx, allowed: set[str]) -> Result:
         except Blocked as e:
             res = Result(f"Blocked: {e}", ok=False)
         except Denied as e:
-            res = Result(f"Not done: {e} Don't retry it; tell your lead.", ok=False)
+            res = Result(f"Not done: {e} Don't retry it or try another way; tell your lead.", ok=False)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 — the model sees the error and can adapt

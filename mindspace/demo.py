@@ -53,7 +53,7 @@ async def pause(seconds: float) -> None:
 
 
 def make_mind():
-    from .agents.runtime import _NO, _STOP, _YES, Mind, TaskInfo, _norm
+    from .agents.runtime import _STOP, Mind, TaskInfo, _norm, yes_or_no
     from .events import bus
     from .tools.safety import Denied, approvals
 
@@ -91,8 +91,8 @@ def make_mind():
                     self._begin()
                 return
             bus.publish("user", text=text, spoken=spoken)
-            if approvals.pending and (norm in _YES or norm in _NO):
-                approvals.resolve_latest(norm in _YES)
+            if approvals.pending and (answer := yes_or_no(text)) is not None:
+                approvals.resolve_latest(answer)
             elif norm in _STOP:
                 await self.stop_all("You said stop.")
             elif not playing:

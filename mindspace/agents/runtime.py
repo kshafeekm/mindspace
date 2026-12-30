@@ -56,14 +56,31 @@ LEAD_TOOLS = [
 ]
 
 _YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go ahead", "do it", "approve", "approved", "confirm",
-        "yes please", "send it", "yes do it", "go for it", "affirmative"}
-_NO = {"no", "nope", "dont", "do not", "deny", "denied", "cancel", "stop", "no thanks", "dont do it", "negative", "no way"}
+        "send it", "go for it", "affirmative", "of course", "please do", "thats fine", "go on"}
+_NO = {"no", "nope", "dont", "do not", "deny", "denied", "cancel", "stop", "dont do it", "do not do it", "dont do that", "negative", "no way"}
+_POLITE = {"please", "thanks", "thank you"}
 _STOP = {"stop", "stop it", "stop everything", "stop stop", "cancel", "cancel that", "cancel everything", "abort",
          "halt", "never mind", "nevermind", "stop all", "freeze"}
 
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z ]", "", text.lower().replace("'", ""))).strip()
+
+
+def _only(phrases: set[str]) -> re.Pattern:
+    """Matches words made up of these phrases and nothing else, whatever their order."""
+    say = lambda some: "|".join(map(re.escape, sorted(some, key=len, reverse=True)))      # noqa: E731
+    return re.compile(rf"(?=.*\b(?:{say(phrases)})\b)(?:(?:{say(phrases | _POLITE)})(?: |$))+")
+
+
+_ONLY_YES, _ONLY_NO = _only(_YES), _only(_NO)
+
+
+def yes_or_no(text: str) -> bool | None:
+    """Your answer to an approval question: "yes, go ahead" is a yes. Anything with more in it is neither, so
+    "yes, but keep the PDF" goes to the lead and the question stays open."""
+    norm = _norm(text)
+    return True if _ONLY_YES.fullmatch(norm) else False if _ONLY_NO.fullmatch(norm) else None
 
 
 @dataclass
@@ -73,6 +90,7 @@ class TaskInfo:
     text: str
     status: str = "queued"        # queued / running / wrapping / done / failed / cancelled
     wrap: bool = False            # the lead asked for a report now, with what's been found so far
+    refused: str = ""             # what you said no to, which ended the task
     notes: list[str] = field(default_factory=list)   # messages from the lead, read before the next step
     result: str = ""
     started: float = field(default_factory=time.time)
@@ -96,6 +114,7 @@ class Mind:
         self._turn: asyncio.Task | None = None
         self._worker: asyncio.Task | None = None
         self.guard = None
+        self._after_no = ""                       # what you just said no to, until you speak again
 
     # ── lifecycle ─────────────────────────────────────────────────────────────────────────
     def start(self) -> None:
@@ -128,8 +147,8 @@ class Mind:
             return
         bus.publish("user", text=text, spoken=spoken)
         norm = _norm(text)
-        if approvals.pending and (norm in _YES or norm in _NO):
-            approvals.resolve_latest(norm in _YES)
+        if approvals.pending and (answer := yes_or_no(text)) is not None:
+            approvals.resolve_latest(answer)
             return
         if norm in _STOP:
             await self.stop_all("You said stop.")
@@ -188,6 +207,10 @@ class Mind:
 
     async def _lead_turn(self, batch: list[tuple]) -> None:
         lead = self.team.lead
+        # You said no and haven't spoken since: the lead may answer, but not hand out more work on its own.
+        heard = any(kind == "user" for kind, _ in batch)
+        no = [self.tasks[p[0]].refused for kind, p in batch if kind == "report" and p[0] in self.tasks]
+        self._after_no = "" if heard else next(filter(None, no), "")
         for kind, payload in batch:
             if kind == "user":
                 self.history.append(Message("user", payload))
@@ -233,6 +256,9 @@ class Mind:
 
     async def _lead_tool(self, tc: ToolCall) -> str:
         args = tc.arguments if isinstance(tc.arguments, dict) else {}
+        if self._after_no and tc.name in ("delegate", "tell"):
+            return (f"Not passed on. {self._after_no} Tell them it wasn't done. If other parts "
+                    "of their request are left, ask whether to go on with those.")
         if tc.name == "delegate":
             who = self.team.find(str(args.get("agent", "")))
             task = str(args.get("task", "")).strip()
@@ -401,8 +427,9 @@ class Mind:
                 bus.publish("thought", agent=me.name, text=reply.content.strip(), task=info.id)
             images: list[bytes] = []
             for tc in reply.tool_calls:
-                if info.wrap or info.notes:   # asked to report, or a new message to read first: start nothing new
-                    why = "your lead asked you to report now" if info.wrap else "a new message from your lead arrived; read it first"
+                if ctx.refused or info.wrap or info.notes:   # a no, a report to give, or a message to read first: start nothing new
+                    why = ("the user said no" if ctx.refused else "your lead asked you to report now" if info.wrap
+                           else "a new message from your lead arrived; read it first")
                     messages.append(Message("tool", f"Not done: {why}.", tool_call_id=tc.id, name=tc.name))
                     continue
                 self.set_state(me.name, "acting", tc.name)
@@ -410,6 +437,10 @@ class Mind:
                 messages.append(Message("tool", res.text, tool_call_id=tc.id, name=tc.name))
                 if res.image:
                     images.append(res.image)
+            if ctx.refused:   # a no ends the task here, in code: an AI left to itself goes looking for another way
+                info.refused = ctx.refused
+                return await self._report_now(info, provider, model, messages, specs,
+                                              why=f"{ctx.refused} It wasn't done, and that ends the task.")
             if images:
                 messages.append(Message("user", "Screenshot from the action above:", images=images[-1:]))
         return await self._report_now(info, provider, model, messages, specs,
@@ -429,6 +460,8 @@ class Mind:
         except ProviderError:
             text = ""
         text = text or ("My notes so far: " + " ".join(notes)[-1500:] if notes else "I hadn't found anything yet.")
+        if info.refused:
+            return f"(Stopped. {info.refused} It wasn't done.) {text}"
         return f"(Stopped early, as asked.) {text}" if info.wrap else f"(Out of steps.) {text}"
 
 

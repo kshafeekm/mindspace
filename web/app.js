@@ -192,7 +192,7 @@ function handle(ev, replay) {
       return;
     }
     case "task": tasks.set(ev.id, ev); return renderTasks();
-    case "thought": return addTeam(h("div", { class: "entry thought" }, h("div", { class: "body", text: ev.text })));
+    case "thought": return addTeam(h("div", { class: "entry thought" }, h("div", { class: "body", text: plain(ev.text) })));
     case "tool": return tool(ev, replay);
     case "approval": return approval(ev, replay);
     case "countdown":
@@ -210,6 +210,7 @@ function handle(ev, replay) {
 }
 
 function hello(ev) {
+  HOME = ev.home || "";
   setupDone = ev.setup_done; hearTeam = ev.hear_team; addressAs = ev.address_as || ""; demo = !!ev.demo;
   $("demoBtn").hidden = !demo;
   setTeam(ev.team);
@@ -332,7 +333,7 @@ function approvalCard(ev) {
   const card = h("div", { class: "appr", "data-id": ev.id },
     h("div", { class: "cat" }, tint(ev.agent), h("b", { text: ev.agent }), KINDS[ev.category] || ev.category),
     h("div", { class: "what", text: ev.summary }),
-    ev.detail ? h("div", { class: "detail", text: ev.detail }) : null,
+    ev.detail ? h("div", { class: "detail", text: tidyPath(ev.detail) }) : null,
     ev.source ? h("div", { class: "src", text: `From ${ev.source}` }) : null,
     answerButtons(ev.id));
   log.prepend(card);
@@ -373,7 +374,7 @@ function renderAsk() {
   box.dataset.id = ev.id;
   const sign = h("span", { class: "sign" }, ico("shield", 22));
   box.replaceChildren(sign, h("div", { class: "q" }, `${ev.agent} wants to ${lower(ev.summary)}`), answerButtons(ev.id),
-    ev.detail ? h("div", { class: "detail", text: ev.detail }) : "", ev.source ? h("div", { class: "src", text: `From ${ev.source}` }) : "",
+    ev.detail ? h("div", { class: "detail", text: tidyPath(ev.detail) }) : "", ev.source ? h("div", { class: "src", text: `From ${ev.source}` }) : "",
     h("div", { class: "src say", text: "Or say \"yes\" or \"no\"." }));
 }
 // The readings at the bottom of the map move up to make room for it.
@@ -422,7 +423,7 @@ function trim(el, max) { while (el.children.length > max) el.firstElementChild.r
 function firstSentences(t, n) { return (t.match(/[^.!?]+[.!?]+/g) || [t]).slice(0, n).join(" ").slice(0, 300); }
 /** Reports often come with markdown; on screen it reads better as plain text. */
 function plain(t) {
-  return (t || "").replace(/```[\s\S]*?```/g, "[code]").replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1")
+  return tidyPath(t || "").replace(/```[\s\S]*?```/g, "[code]").replace(/`([^`]*)`/g, "$1").replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/__([^_]+)__/g, "$1").replace(/^\s{0,3}#{1,6}\s*/gm, "").replace(/^\s*[-*•]\s+/gm, "• ").replace(/\n{3,}/g, "\n\n").trim();
 }
 

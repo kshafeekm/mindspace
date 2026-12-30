@@ -45,3 +45,14 @@ def test_lead_addresses_you_by_your_chosen_title():
     assert "Pass on a teammate's doubts" in plain
     assert 'call them "Sir"' in specialist_prompt(team.specialists[0], team, address="Sir")
     assert "call them" not in specialist_prompt(team.specialists[0], team, address="")
+
+
+def test_a_natural_yes_or_no_answers_the_question_and_nothing_else_does():
+    from mindspace.agents.runtime import yes_or_no
+    for said in ["Yes", "Yes, go ahead.", "Yes please!", "OK, do it", "Sure, go ahead, thank you", "Yeah, that's fine", "Of course, please do"]:
+        assert yes_or_no(said) is True, said
+    for said in ["No", "No thanks.", "No, don't do it", "Don't do that", "Do not do it", "Stop", "No, stop please"]:
+        assert yes_or_no(said) is False, said
+    for said in ["Yes, but keep the PDF", "Yes and delete the rest too", "Sure? What is it?", "No, yes", "Yes, no", "OK stop", "Not sure", "Thank you", "",
+                 "Please don't go ahead", "Yesterday", "Do it later", "Go ahead and tell me first"]:
+        assert yes_or_no(said) is None, said

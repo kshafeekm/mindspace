@@ -41,7 +41,8 @@ def can_post() -> bool:
     return bool(Quartz.CGPreflightPostEventAccess())
 
 
-def _post(ev) -> None:
+def _post(ev, flags: int = 0) -> None:
+    Quartz.CGEventSetFlags(ev, flags)      # always: a new event otherwise keeps the ⌘ of the shortcut pressed before it
     Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGEventSourceUserData, MAGIC)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
 
@@ -90,12 +91,15 @@ def scroll(dy: int, dx: int = 0, at: tuple[float, float] | None = None) -> None:
 
 
 def type_text(text: str) -> None:
-    """Type any text, Unicode included, independent of the keyboard layout."""
+    """Type any text, Unicode included, independent of the keyboard layout. Short text goes one character at a
+    time, as real keys do: some apps (Calculator) take only the first character of a burst. Long text goes in
+    bursts, which text fields accept and is much faster."""
+    burst = 1 if len(text) <= 80 else 16
     for i, line in enumerate(text.split("\n")):
         if i:
             key("return")
-        for start in range(0, len(line), 16):
-            chunk = line[start:start + 16]
+        for start in range(0, len(line), burst):
+            chunk = line[start:start + burst]
             for down in (True, False):
                 ev = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
                 Quartz.CGEventKeyboardSetUnicodeString(ev, len(chunk), chunk)
@@ -119,8 +123,7 @@ def key(combo: str) -> None:
         raise ValueError("No key in that combination, only modifiers.")
     for down in (True, False):
         ev = Quartz.CGEventCreateKeyboardEvent(None, code, down)
-        Quartz.CGEventSetFlags(ev, flags)
-        _post(ev)
+        _post(ev, flags)
     time.sleep(0.02)
 
 

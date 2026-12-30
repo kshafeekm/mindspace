@@ -70,10 +70,13 @@ const toolIcon = (t) => TOOL_WORDS[t]?.[2] || "window";
 
 const TOOL_ARGS = ["url", "query", "path", "name", "app", "combo", "find", "text", "title", "command", "start", "agent"];
 /** The one argument worth showing: the address, the search, the file… */
+/** Paths in your own home folder read better as ~/…, and a screenshot then doesn't show your user name. */
+let HOME = "";
+const tidyPath = (s) => (HOME ? s.split(HOME).map((part, i) => (i ? (/^[\w.-]/.test(part) ? HOME : "~") : "") + part).join("") : s);
 function toolArg(args, max = 60) {
   if (!args || typeof args !== "object") return "";
   const key = TOOL_ARGS.find((k) => typeof args[k] === "string" && args[k]) || Object.keys(args).find((k) => typeof args[k] === "string");
-  const v = (key ? args[key] : "").replace(/^https?:\/\/(www\.)?/, "").replace(/\s+/g, " ");
+  const v = tidyPath(key ? args[key] : "").replace(/^https?:\/\/(www\.)?/, "").replace(/\s+/g, " ");
   return v.length > max ? v.slice(0, max - 1) + "…" : v;
 }
 const fmtMs = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`);

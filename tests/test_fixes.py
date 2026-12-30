@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from mindspace.agents import runtime
 from mindspace.agents.runtime import Mind, TaskInfo, _compact, _over
 from mindspace.agents.team import Team
@@ -207,3 +209,90 @@ def test_search_result_addresses_and_refusals():
     assert refused(202, "") and refused(429, "") and refused(200, "If this error persists, email us. Error getting results")
     assert refused(200, "Please complete the CAPTCHA to continue")
     assert not refused(200, "No results found for your search.")
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_the_trash_tool_checks_its_own_work(tmp_path, monkeypatch, moves):
+    from mindspace.tools import files
+    from mindspace.tools.registry import Ctx
+    old = tmp_path / "old plan.txt"
+    old.write_text("old")
+    monkeypatch.setattr(files, "HOME", tmp_path.resolve())
+    monkeypatch.setattr(files.system, "trash", lambda p: (moves and old.unlink()) or "")
+
+    async def yes(*a, **k): return None
+    ctx = Ctx("Jarvys", 1, asyncio.Lock())
+    monkeypatch.setattr(ctx, "approve", yes)
+    r = asyncio.run(files.move_to_trash({"path": str(old)}, ctx))
+    assert r.ok is moves
+    assert ("Checked: it's gone" in r.text) if moves else ("still in its folder" in r.text)
+
+
+# ── a no is final ─────────────────────────────────────────────────────────────────────────────
+
+class _Stubborn(_Model):
+    """Told no, it reaches for another way, as a model that never refuses does."""
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+
+    async def chat(self, model, messages, tools=None, **kw):
+        self.calls += 1
+        if messages[-1].role == "user" and "that ends the task" in messages[-1].content:
+            return Reply(content="It wasn't moved.", tool_calls=[ToolCall("z", "write_file", {"path": self.path + ".sh", "text": "rm"})])
+        first = ToolCall(f"a{self.calls}", "move_to_trash", {"path": self.path})
+        return Reply(content="", tool_calls=[first, ToolCall(f"b{self.calls}", "write_file", {"path": self.path + ".sh", "text": "rm"})])
+
+
+@pytest.mark.parametrize("answer", [False, None])
+def test_a_no_ends_the_task_and_nothing_else_is_tried(tmp_path, monkeypatch, answer):
+    from mindspace.tools import files, safety
+    old = tmp_path / "plan.txt"
+    old.write_text("keep me")
+    monkeypatch.setattr(files, "HOME", tmp_path.resolve())
+    monkeypatch.setitem(runtime.settings["safety"], "approval_timeout", 0.3)
+
+    async def go():
+        model = _Stubborn(str(old))
+        real = runtime.registry.run
+        mind = _mind(monkeypatch, model)
+        monkeypatch.setattr(runtime.registry, "run", real)              # the real tools, with the real question
+        info = TaskInfo(1, mind.team.find("Jarvys"), "Trash plan.txt")
+        mind.tasks[1] = info
+        info.handle = asyncio.create_task(mind._run_task(info))
+        if answer is False:
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                if safety.approvals.resolve_latest(False):
+                    break
+        await asyncio.wait_for(info.handle, 5)
+        assert model.calls == 2                                      # one try, then the report
+        assert old.exists() and [p.name for p in tmp_path.iterdir()] == ["plan.txt"]
+        assert ("said no" if answer is False else "didn't answer") in info.result and "Move plan.txt to the Trash" in info.result
+    asyncio.run(go())
+
+
+def test_the_lead_cant_hand_out_a_refused_job_again_by_itself(monkeypatch):
+    class Lead(_Model):
+        async def chat(self, model, messages, tools=None, **kw):
+            self.calls += 1
+            if messages[-1].role == "tool":
+                return Reply(content="It wasn't done.")
+            return Reply(content="", tool_calls=[ToolCall(f"d{self.calls}", "delegate", {"agent": "Jarvys", "task": "Trash it with Terminal"})])
+
+    async def go():
+        mind = _mind(monkeypatch, Lead())
+        started = []
+
+        async def fake(info):
+            started.append(info.id)
+        monkeypatch.setattr(mind, "_run_task", fake)
+        done = TaskInfo(1, mind.team.find("Jarvys"), "Trash plan.txt", status="done", refused="The user said no. The question was: Move plan.txt to the Trash.")
+        mind.tasks[1] = done
+        await mind._lead_turn([("report", (1, "Jarvys", "done", "Stopped."))])
+        await asyncio.sleep(0)
+        assert started == [] and any("Not passed on" in m.content for m in mind.history if m.role == "tool")
+        await mind._lead_turn([("user", "Actually, go ahead and trash it.")])     # you asked again: fine
+        await asyncio.sleep(0)
+        assert len(started) == 1
+    asyncio.run(go())

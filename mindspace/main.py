@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -83,7 +84,8 @@ async def ws(sock: WebSocket):
     q = bus.subscribe()
     await sock.send_json({"type": "hello", **mind.snapshot(), "recent": list(bus.recent)[-250:],
                           "setup_done": settings["setup_done"] or demo.ACTIVE, "hear_team": settings["voice"]["hear_team"],
-                          "address_as": settings["address_as"], "demo": demo.ACTIVE})
+                          "address_as": settings["address_as"], "demo": demo.ACTIVE,
+                          "home": "" if host.WINDOWS else str(Path.home())})
 
     async def pump():
         while True:

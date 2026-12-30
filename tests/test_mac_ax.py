@@ -33,3 +33,37 @@ def test_line_breaks_stay_visible_in_text_areas():
     from mindspace.tools.snapshot import clip as _clip
     assert _clip("Cool air\nLED light\nNo fan\n", 300, lines=True) == "Cool air ⏎ LED light ⏎ No fan"
     assert _clip("a  b\nc") == "a b c"
+
+
+def test_short_text_is_typed_one_key_at_a_time_and_long_text_in_bursts(monkeypatch):
+    from mindspace.tools import mac_input
+    sent = []
+    monkeypatch.setattr(mac_input, "_post", lambda ev, flags=0: None)
+    monkeypatch.setattr(mac_input.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mac_input.Quartz, "CGEventKeyboardSetUnicodeString", lambda ev, n, chunk: sent.append(chunk))
+    mac_input.type_text("330*3=")
+    assert sent[::2] == list("330*3=")            # Calculator takes only the first character of a burst
+    sent.clear()
+    mac_input.type_text("word " * 40)
+    assert "".join(sent[::2]) == "word " * 40 and max(map(len, sent)) == 16
+
+
+def test_a_shortcut_doesnt_leave_its_modifier_on_what_comes_next(monkeypatch):
+    from mindspace.tools import mac_input
+    Quartz, sent = mac_input.Quartz, []
+    monkeypatch.setattr(Quartz, "CGEventPost", lambda tap, ev: sent.append((Quartz.CGEventGetType(ev), Quartz.CGEventGetFlags(ev) & Quartz.kCGEventFlagMaskCommand)))
+    monkeypatch.setattr(Quartz, "CGEventCreateKeyboardEvent", lambda *a, make=Quartz.CGEventCreateKeyboardEvent: _held(Quartz, make(*a)))
+    monkeypatch.setattr(Quartz, "CGEventCreateMouseEvent", lambda *a, make=Quartz.CGEventCreateMouseEvent: _held(Quartz, make(*a)))
+    monkeypatch.setattr(mac_input.time, "sleep", lambda s: None)
+    mac_input.key("cmd+a")
+    assert len(sent) == 2 and all(cmd for _, cmd in sent)
+    sent.clear()
+    mac_input.type_text("hi")
+    mac_input.click(5, 5)
+    assert len(sent) >= 6 and not any(cmd for _, cmd in sent)
+
+
+def _held(Quartz, ev):
+    """An event as macOS makes it straight after a shortcut: with Command still on."""
+    Quartz.CGEventSetFlags(ev, Quartz.kCGEventFlagMaskCommand)
+    return ev
