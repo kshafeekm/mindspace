@@ -4,11 +4,9 @@
 
 ![Mindspace working on a request: the lead splits it between three teammates, one asks before moving a file to the Trash, and the lead reports back](docs/demo.webp)
 
-
 https://github.com/user-attachments/assets/61805c0a-b3de-4a46-88f2-047d4303952f
 
-
-**[Watch the demo video]** (1 min 45 s, with sound and captions). The picture above is the scripted demo; the video is a real run on one Mac, with Qwen 4 thinking, Gemma 4 listening and Breeze TTS 2 speaking, and no API keys. Only the web lookup went online. Every voice in it is AI-generated, including the person asking.
+**Demo video** (1 min 45 s, with sound and captions; [download it](docs/demo.mp4)). The moving picture at the top is the scripted demo; the video is a real run on one Mac, with Qwen 4 thinking, Gemma 4 listening and Breeze TTS 2 speaking, and no API keys. Only the web lookup went online. Every voice in it is AI-generated, including the person asking.
 
 ## Try it in a minute
 
